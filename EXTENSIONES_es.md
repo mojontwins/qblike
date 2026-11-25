@@ -68,6 +68,9 @@ principio de una línea.
 - El código del módulo de un archivo incluido se ejecuta donde está la directiva. Una biblioteca
   cuyo código del módulo tiene etiquetas para `GOSUB` u `ON ... GOSUB` suele incluirse después de
   `END`.
+- Los procedimientos de un archivo incluido toman los tipos de `DEFINT`/`DEFSNG`/... vigentes en el
+  punto donde se incluye el archivo (más las instrucciones `DEF` del propio archivo), como si su
+  texto estuviera escrito ahí. Un `DEFSNG` posterior en el programa principal no los cambia.
 - Los errores dentro del texto incluido se indican en la línea del `$INCLUDE` con el archivo y la
   línea: *Division by zero (LIB\MATH.BI, line 9) in main module, line 1*. El depurador no entra
   en el código incluido.
@@ -105,6 +108,9 @@ LOOP UNTIL MULTIKEY(1)                      ' Esc
 ```
 
 Los códigos están en la [tabla de códigos de tecla](#tabla-de-códigos-de-tecla).
+
+Una tecla se lee como pulsada durante al menos 40 ms aunque se suelte antes, así que un programa que
+mira el teclado una vez por fotograma nunca pierde una pulsación rápida.
 
 ---
 
@@ -317,6 +323,7 @@ FILL (20, 10), 12                                       ' solo la línea superio
 MUSIC archivo$[, LOOP]
 MUSIC STOP
 MUSIC VOLUME volumen%
+MUSIC BANK archivobanco$
 sonando% = MUSIC
 ```
 
@@ -332,6 +339,27 @@ Toca música de fondo mientras el programa sigue.
 - Si el archivo no existe: *File not found*. Si no es un MOD o MID válido: *Illegal function call*.
 - La música se detiene al terminar el programa.
 
+**Música MIDI.** Por defecto los archivos MID suenan con dos chips OPL3 emulados: 36 voces FM, el doble
+que una Sound Blaster 16, para que las canciones densas de la época no pierdan notas. El segundo chip
+solo se emula mientras tiene notas (las primeras 18 voces van al primer chip), así que las canciones
+que necesitan menos voces cuestan lo mismo que un chip, en torno al 2% de un núcleo mientras suena la
+música. Cuando las 36 voces están ocupadas se corta la nota más antigua, dejando la batería para el
+final. La velocidad de las notas, el volumen de canal (controlador 7) y la expresión (controlador 11)
+siguen la curva de volumen de General MIDI.
+
+`MUSIC BANK archivo$` cambia los instrumentos de la música MID que empiece después:
+
+- una **SoundFont** (`.SF2`): la música suena con un sintetizador de muestras, como una Sound Blaster
+  AWE32 o un módulo General MIDI (Roland Sound Canvas...), sin límite de voces. Sirve cualquier
+  SoundFont General MIDI.
+- un **banco FM** (`.OP2`, el formato DMX de *Doom* y otros juegos, `GENMIDI.OP2`): instrumentos FM que
+  sustituyen a los incorporados, incluidos los de doble voz.
+- `MUSIC BANK ""` vuelve a los instrumentos FM incorporados, que también se recuperan al terminar el
+  programa.
+
+Cada archivo se carga una vez; cambiar entre bancos ya cargados es instantáneo. Un archivo que no sea
+`.SF2`/`.OP2`, o que no sea válido, da *Illegal function call*.
+
 `MUSIC` **no es una palabra reservada**: los programas con su propia variable, array o `SUB` llamado
 `MUSIC` siguen funcionando (si un programa usa una variable `MUSIC`, el nombre se refiere a la variable).
 
@@ -341,6 +369,7 @@ DO: LOOP WHILE INKEY$ = ""
 FOR v% = 255 TO 0 STEP -5: MUSIC VOLUME v%: WAIT VSYNC: NEXT    ' fundido de salida
 MUSIC "INICIO.MID"
 DO: LOOP WHILE MUSIC                                            ' espera a que acabe
+MUSIC BANK "GM.SF2": MUSIC "NIVEL1.MID", LOOP                   ' sonido General MIDI
 ```
 
 ### SOUND (efectos de sonido)
@@ -796,7 +825,9 @@ FMwrite &HA0, &H98: FMwrite &HB0, &H31   ' nota: un tono de unos 440 Hz en el ca
 ```
 
 Las escrituras suenan con una latencia fija de unos 80 ms, de modo que el ritmo se mantiene exacto aunque
-el programa esté ocupado un momento. Las voces FM se silencian al terminar el programa. Los puertos del
+el programa esté ocupado un momento. Una desconexión seguida enseguida de una conexión de nota (lo habitual
+para empezar una nota nueva en un canal) vuelve a atacar la nota, como en un chip real. Las voces FM se
+silencian al terminar el programa. Los puertos del
 MPU-401 (MIDI) `&H330/&H331` no se emulan: al leerlos se obtiene `&HFF`, así que las rutinas de detección
 informan de que no hay interfaz MIDI en lugar de quedarse colgadas.
 

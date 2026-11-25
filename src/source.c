@@ -325,7 +325,35 @@ static int parse_include(const char *line, char *out, int outsz) {
     return 1;
 }
 
-typedef struct XP { SrcPart *v; int n, cap; int *lcap; } XP;
+typedef struct XP { SrcPart *v; int n, cap; int *lcap; char def[26]; } XP;
+
+/* DEFtype state of the main module while expanding includes: procedures of an included file
+   get the DEFtypes in effect where they appear (as when QuickBASIC loads the pasted text), not
+   whatever the program sets later. def[i]: 'I' 'L' 'S' 'D' '$' for letter 'A' + i */
+static void track_deftypes(const char *line, char *def) {
+    TokLine tl;
+    lex_line(line, &tl);
+    for (int j = 0; j < tl.n; j++) {
+        Tok *t = &tl.t[j];
+        if (!(t->k == TK_KW && (t->kw == KW_DEFINT || t->kw == KW_DEFLNG || t->kw == KW_DEFSNG || t->kw == KW_DEFDBL || t->kw == KW_DEFSTR))) continue;
+        if (!(j == 0 || (tl.t[j - 1].k == TK_OP && tl.t[j - 1].kw == ':'))) continue;
+        char ty = t->kw == KW_DEFINT ? 'I' : t->kw == KW_DEFLNG ? 'L' : t->kw == KW_DEFSNG ? 'S' : t->kw == KW_DEFDBL ? 'D' : '$';
+        int k = j + 1;
+        while (k < tl.n && tl.t[k].k == TK_ID) {
+            char a = (char)toupper((unsigned char)tl.t[k].s[0]), b = a;
+            k++;
+            if (k + 1 < tl.n && tl.t[k].k == TK_OP && tl.t[k].kw == '-' && tl.t[k + 1].k == TK_ID) {
+                b = (char)toupper((unsigned char)tl.t[k + 1].s[0]);
+                k += 2;
+            }
+            if (a > b) { char c = a; a = b; b = c; }
+            if (a >= 'A' && b <= 'Z') for (char c = a; c <= b; c++) def[c - 'A'] = ty;
+            if (k < tl.n && tl.t[k].k == TK_OP && tl.t[k].kw == ',') k++;
+            else break;
+        }
+    }
+    lex_free(&tl);
+}
 
 static int xp_new_part(XP *x, int docpart) {
     if (x->n == x->cap) {
@@ -417,8 +445,21 @@ static int expand_lines(XP *x, int target, char **lines, int n, int split, XCtx 
         int dest = inproc >= 0 ? inproc : cur;
         if (split && inproc < 0) {
             int c = classify_line(lines[i], NULL, 0);
-            if (c == 1 || c == 2) { inproc = xp_new_part(x, cx->docpart); dest = inproc; }
+            if (c == 1 || c == 2) {
+                inproc = xp_new_part(x, cx->docpart); dest = inproc;
+                /* the module's DEFtypes at this point, as DEF lines before the SUB header */
+                for (int a = 0; a < 26;) {
+                    int b = a;
+                    while (b + 1 < 26 && x->def[b + 1] == x->def[a]) b++;
+                    const char *kw = x->def[a] == 'I' ? "DEFINT" : x->def[a] == 'L' ? "DEFLNG" : x->def[a] == 'D' ? "DEFDBL" : x->def[a] == '$' ? "DEFSTR" : "DEFSNG";
+                    char dl2[32];
+                    snprintf(dl2, sizeof dl2, "%s %c-%c", kw, 'A' + a, 'A' + b);
+                    xp_add(x, dest, dl2, dl, cx->incfile, i);
+                    a = b + 1;
+                }
+            }
         }
+        if (inproc < 0 && target == 0) track_deftypes(lines[i], x->def);
         char name[512];
         int d = parse_include(lines[i], name, sizeof name);
         if (d == 2) {
@@ -450,6 +491,7 @@ SrcPart *doc_compile_parts(Doc *d, const char *basepath, int *nparts, CompileErr
     n_inc = 0;
     memset(err, 0, sizeof *err);
     XP x; memset(&x, 0, sizeof x);
+    memset(x.def, 'S', sizeof x.def);
     XCtx cx; memset(&cx, 0, sizeof cx);
     if (basepath && basepath[0]) {
         snprintf(cx.dir, sizeof cx.dir, "%s", basepath);

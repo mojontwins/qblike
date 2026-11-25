@@ -2404,7 +2404,8 @@ static void compile_statement(void) {
             if (acceptop(',')) ST(si)->e3 = parse_num_expr();
             return;
         }
-        /* MUSIC file$ [, LOOP] | MUSIC STOP | MUSIC VOLUME v%: QBLike extension, also not reserved */
+        /* MUSIC file$ [, LOOP] | MUSIC STOP | MUSIC VOLUME v% | MUSIC BANK file$: QBLike extension, also
+           not reserved */
         if (pi < 0 && !strcmp(base, "MUSIC") && !strpbrk(t->s, "%&!#$") && is_music_statement()) {
             adv();
             int si = emit(S_MUSIC);
@@ -2416,6 +2417,16 @@ static void compile_statement(void) {
                     adv();
                     ST(si)->i1 = 2;
                     ST(si)->e1 = parse_num_expr();
+                    return;
+                }
+            }
+            if (cur()->k == TK_ID && str_ieq(cur()->s, "BANK")) {
+                Tok *n = peekn(1);
+                if (!(n->k == TK_EOL || n->k == TK_REM || (n->k == TK_OP && (n->kw == ':' || n->kw == ',')) ||
+                      (n->k == TK_KW && n->kw == KW_ELSE))) {
+                    adv();
+                    ST(si)->i1 = 3;
+                    ST(si)->e1 = parse_str_expr();
                     return;
                 }
             }

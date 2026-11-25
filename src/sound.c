@@ -312,6 +312,11 @@ static int file_exists(const char *path) {
     return 1;
 }
 
+/* MUSIC BANK: instrument banks for MID music, loaded once per file (dos-like keeps them) */
+#define NBANK 32
+static char *bank_name[NBANK];
+static int bank_id[NBANK], nbank, bank_cur;
+
 /* end of program: stop music and samples, forget loaded sounds */
 void snd_end(void) {
     snd_stop();
@@ -324,6 +329,7 @@ void snd_end(void) {
     }
     nusnd = 0;
     music_vol = 255;
+    if (bank_cur) { setsoundbank(DEFAULT_SOUNDBANK_SB16); bank_cur = 0; }   /* back to the built-in FM */
 }
 
 int snd_load(const char *name, int nl) {
@@ -415,6 +421,34 @@ void snd_music_play(const char *name, int nl, int loop) {
     defer_free(cur_music);
     cur_music = m;
     playmusic(m, loop ? 1 : 0, music_vol);
+}
+
+/* MUSIC BANK file$: MID music plays with a SoundFont (.SF2, a sample synthesizer like a Sound
+   Blaster AWE32 or a General MIDI module) or an FM instrument bank (.OP2, the DMX/Doom format) from
+   the next MUSIC on. MUSIC BANK "" goes back to the built-in FM instruments. */
+void snd_music_bank(const char *name, int nl) {
+    snd_init();
+    if (nl == 0) {
+        if (bank_cur) setsoundbank(DEFAULT_SOUNDBANK_SB16);
+        bank_cur = 0;
+        return;
+    }
+    char path[1024];
+    file_native_name(name, nl, path, sizeof path, 1);
+    if (!file_exists(path)) rt_error(53);
+    int id = 0;
+    for (int i = 0; i < nbank; i++) if (!strcmp(bank_name[i], path)) id = bank_id[i];
+    if (!id) {
+        const char *e = strrchr(path, '.');
+        if (!e || !(str_ieq(e, ".SF2") || str_ieq(e, ".OP2"))) rt_error_msg(5, "Sound bank must be a .SF2 or .OP2 file");
+        if (nbank >= NBANK) rt_error(7);
+        id = installusersoundbank(path);
+        if (id <= 0 || !qbl_soundbank_ok(id)) rt_error_msg(5, "Bad or unsupported sound bank (SF2 or OP2)");
+        bank_name[nbank] = qb_strdup(path);
+        bank_id[nbank++] = id;
+    }
+    setsoundbank(id);
+    bank_cur = id;
 }
 
 void snd_music_stop(void) {

@@ -1832,7 +1832,7 @@ See also: [MULTIKEY](#kw-multikey), [INKEY\$](#kw-inkey-s)
 MULTIKEY(scancode%)
 ```
 
-Returns -1 while the key with the given scan code is held down, 0 otherwise. Several keys can be checked at once, ideal for games.
+Returns -1 while the key with the given scan code is held down, 0 otherwise. Several keys can be checked at once, ideal for games. A key reads as held for at least 40 ms, so a quick tap is never missed by a program that checks once per frame.
 
 Common scan codes: Esc 1, Enter 28, Space 57, Ctrl 29, Alt 56, Left Shift 42, Up 72, Down 80, Left 75, Right 77, A 30, D 32, S 31, W 17.
 
@@ -1846,6 +1846,7 @@ See also: [INKEY\$](#kw-inkey-s), [INP](#kw-inp)
 MUSIC filespec$[, LOOP]
 MUSIC STOP
 MUSIC VOLUME volume%
+MUSIC BANK bankfile$
 MUSIC
 ```
 
@@ -1857,8 +1858,17 @@ MUSIC file$        plays a MOD (ProTracker) or MID (MIDI, on the FM
                    end. A new MUSIC replaces the current music.
 MUSIC STOP         stops it.
 MUSIC VOLUME v%    0-255 (255 at start), also while playing.
+MUSIC BANK file$   instruments for the MID music started after it:
+                   a SoundFont (.SF2, sample synthesizer, like an
+                   AWE32 or a General MIDI module) or an FM bank
+                   (.OP2, DMX/Doom format). MUSIC BANK "" goes back
+                   to the built-in FM instruments.
 MUSIC              as a function: -1 while music plays, 0 if not.
+```
 
+MID files play on 36 FM voices (two OPL3 chips; the second one is only emulated while it has notes).
+
+```
 MUSIC "TITLE.MOD", LOOP
 ...
 MUSIC "GAMEOVER.MID"

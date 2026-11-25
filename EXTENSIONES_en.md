@@ -67,6 +67,9 @@ typed there. Both the QuickBASIC form (`'$INCLUDE: 'FILE.BI'`, also with `REM`) 
   (`'$INCLUDE "LIB\GFX.BI"`) work on every system.
 - Module-level code of an included file runs where the directive is. A library whose module code
   has labels for `GOSUB` or `ON ... GOSUB` is usually included after `END`.
+- Procedures of an included file get the `DEFINT`/`DEFSNG`/... types in effect at the point where
+  the file is included (plus any `DEF` statements of the file itself), as if their text were typed
+  there. A `DEFSNG` placed later in the main program doesn't change them.
 - Errors inside included text are reported at the `$INCLUDE` line with the file and line:
   *Division by zero (LIB\MATH.BI, line 9) in main module, line 1*. The debugger doesn't step
   into included code.
@@ -104,6 +107,9 @@ LOOP UNTIL MULTIKEY(1)                      ' Esc
 ```
 
 The codes are in the [key code table](#key-code-table).
+
+A key reads as held for at least 40 ms, even if it was released sooner, so a quick tap is never
+missed by a program that checks the keyboard once per frame.
 
 ---
 
@@ -315,6 +321,7 @@ FILL (20, 10), 12                                       ' only the top line (col
 MUSIC filespec$[, LOOP]
 MUSIC STOP
 MUSIC VOLUME volume%
+MUSIC BANK bankfile$
 playing% = MUSIC
 ```
 
@@ -330,6 +337,25 @@ Plays background music while the program goes on.
 - If the file does not exist: *File not found*. If it is not a valid MOD or MID: *Illegal function call*.
 - Music stops when the program ends.
 
+**MIDI music.** By default MID files play on two emulated OPL3 chips: 36 FM voices, twice a Sound
+Blaster 16, so dense songs from the era don't lose notes. The second chip is only emulated while it
+has notes (the first 18 voices go to the first chip), so songs that need fewer voices cost the same as
+one chip, about 2% of a CPU core while music plays. When all 36 voices are busy, the oldest note is
+cut, leaving drums for last. Velocity, channel volume (controller 7) and expression (controller 11)
+follow the General MIDI volume curve.
+
+`MUSIC BANK file$` changes the instruments used by the MID music started after it:
+
+- a **SoundFont** (`.SF2`): the music plays on a sample synthesizer, like a Sound Blaster AWE32 or a
+  General MIDI module (Roland Sound Canvas...), with no limit of voices. Any General MIDI SoundFont works.
+- an **FM bank** (`.OP2`, the DMX format of *Doom* and other games, `GENMIDI.OP2`): FM instruments
+  that replace the built-in ones, including double-voice instruments.
+- `MUSIC BANK ""` goes back to the built-in FM instruments, which are also used again when the
+  program ends.
+
+Each file is loaded once; changing between banks already loaded is instantaneous. A file that is not
+`.SF2`/`.OP2`, or is not valid, gives *Illegal function call*.
+
 `MUSIC` **is not a reserved word**: programs with their own variable, array or `SUB` called `MUSIC`
 keep working (if a program uses a variable `MUSIC`, the name refers to the variable).
 
@@ -339,6 +365,7 @@ DO: LOOP WHILE INKEY$ = ""
 FOR v% = 255 TO 0 STEP -5: MUSIC VOLUME v%: WAIT VSYNC: NEXT    ' fade out
 MUSIC "START.MID"
 DO: LOOP WHILE MUSIC                                            ' wait for it to end
+MUSIC BANK "GM.SF2": MUSIC "LEVEL1.MID", LOOP                   ' General MIDI sound
 ```
 
 ### SOUND (sound effects)
@@ -792,7 +819,8 @@ FMwrite &HA0, &H98: FMwrite &HB0, &H31   ' key on: a 440 Hz-ish tone on channel 
 ```
 
 Writes are played with a fixed latency of about 80 ms, so the rhythm is kept exactly even if the
-program is momentarily busy. The FM voices are silenced when the program ends. The MPU-401 (MIDI) ports
+program is momentarily busy. A key off followed at once by a key on (the usual way to start a new note
+on a channel) restarts the note, as a real chip does. The FM voices are silenced when the program ends. The MPU-401 (MIDI) ports
 `&H330/&H331` are not emulated: reading them returns `&HFF`, so detection routines report that there is
 no MIDI interface instead of hanging.
 

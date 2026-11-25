@@ -128,6 +128,7 @@ void stopmusic( void );
 int musicplaying( void );
 void musicvolume( int volume );
 struct music_t* qbl_loadmid_opl( char const* filename );   /* QBLike */
+int qbl_soundbank_ok( int soundbank );                       /* QBLike: installed and usable */
 
 enum soundmode_t {
     soundmode_8bit_mono_5000,
@@ -1899,6 +1900,16 @@ struct music_t* loadmid( char const* filename ) {
     struct music_t* music = ( (struct music_t*)mid ) - 1;
     music->format = MUSIC_FORMAT_MID;
     return music;
+}
+
+
+int qbl_soundbank_ok( int soundbank ) {
+    if( soundbank < 1 || soundbank >= internals->audio.soundbanks_count ) return 0;
+    if( internals->audio.soundbanks[ soundbank ].type == SOUNDBANK_TYPE_SF2 ) return internals->audio.soundbanks[ soundbank ].sf2 != NULL;
+    if( internals->audio.soundbanks[ soundbank ].type == SOUNDBANK_TYPE_OP2 )   /* DMX "#OPL_II#" + 175 instruments */
+        return internals->audio.soundbanks[ soundbank ].data && internals->audio.soundbanks[ soundbank ].size >= 8 + 175 * 36 &&
+            !memcmp( internals->audio.soundbanks[ soundbank ].data, "#OPL_II#", 8 );
+    return 0;
 }
 
 

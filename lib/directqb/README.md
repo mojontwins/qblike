@@ -80,6 +80,8 @@ Everything a game can see works as in DirectQB, with these exceptions:
   Sounds are 8-bit mono WAV files, as in DirectQB. Voices above 12 share QBLike's 12 channels.
   `DQBsetVoiceVol` and `DQBsetVolume` apply from the next `DQBplaySound`. QBLike can't pause sounds:
   `DQBpauseSound` stops them and `DQBresumeSound` does nothing.
+- **`DQBget` off the layer.** A box that is partly outside the layer is read from the layer memory
+  linearly (rows wrap around), like the original; parts beyond the end of the layer read as 0.
 - **Joystick.** There is none: `DQBjoyDetected` returns `FALSE` and the other joystick functions 0.
 - **Mouse.** The cursor is QBLike's arrow: `DQBsetMouseShape` and `DQBsetMouseSpeed` are ignored.
   `DQBsetMousePos` can't move the system pointer, so it shifts the position the functions return.

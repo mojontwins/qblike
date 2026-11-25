@@ -394,6 +394,7 @@ struct opl_emu_fm_operator
 	enum opl_emu_envelope_state m_env_state;            // current envelope state
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+	uint8_t m_keyoff_seen;                 // QBLike: a key off was written since the last clock
 	struct opl_emu_opdata_cache m_cache;                  // cached values for performance
 	struct opl_emu_registers* m_regs;                  // direct reference to registers
 };
@@ -1259,6 +1260,7 @@ void opl_emu_fm_operator_init(struct opl_emu_fm_operator* fmop, struct opl_emu_r
 	fmop->m_env_state = OPL_EMU_EG_RELEASE;
 	fmop->m_key_state = 0;
 	fmop->m_keyon_live = 0;
+	fmop->m_keyoff_seen = 0;
 	fmop->m_regs = regs;
 	fmop->m_cache.eg_shift = 0;
 }
@@ -1276,6 +1278,7 @@ void opl_emu_fm_operator_reset(struct opl_emu_fm_operator* fmop)
 	fmop->m_env_state = OPL_EMU_EG_RELEASE;
 	fmop->m_key_state = 0;
 	fmop->m_keyon_live = 0;
+	fmop->m_keyoff_seen = 0;
 }
 
 //-------------------------------------------------
@@ -1347,6 +1350,11 @@ int32_t opl_emu_fm_operator_compute_volume(struct opl_emu_fm_operator* fmop, uin
 void opl_emu_fm_operator_keyonoff(struct opl_emu_fm_operator* fmop, uint32_t on, enum opl_emu_keyon_type type)
 {
 	fmop->m_keyon_live = (fmop->m_keyon_live & ~(1 << (int)(type))) | (opl_emu_bitfield(on, 0,1) << (int)(type));
+	/* QBLike: all the writes between two output samples are applied at once, so a key off followed
+	   by a key on (a MIDI note ending and the next one starting on the same voice) never reached the
+	   envelope and the new note didn't restart it. A real chip samples the key bit every ~20 us and
+	   the port delays of any DOS program let it see the off. Remember the off for the next clock. */
+	if (!opl_emu_bitfield(on, 0,1) && fmop->m_key_state) fmop->m_keyoff_seen = 1;
 }
 
 
@@ -1392,6 +1400,13 @@ void opl_emu_fm_operator_start_release(struct opl_emu_fm_operator* fmop)
 
 void opl_emu_fm_operator_clock_keystate(struct opl_emu_fm_operator* fmop, uint32_t keystate)
 {
+	/* QBLike: off and on again since the last clock: restart the note */
+	if (fmop->m_keyoff_seen && keystate != 0 && fmop->m_key_state != 0)
+	{
+		fmop->m_env_state = OPL_EMU_EG_RELEASE;
+		opl_emu_fm_operator_start_attack(fmop);
+	}
+	fmop->m_keyoff_seen = 0;
 	// has the key changed?
 	if ((keystate ^ fmop->m_key_state) != 0)
 	{
@@ -1838,6 +1853,8 @@ void opl_emu_fm_channel_output_rhythm_ch8(struct opl_emu_fm_channel* fmch,uint32
 #define OP2_2NDVOICE_PRIORITY_PENALTY 0xFF
 
 struct voicealloc_t {
+  unsigned long started;  /* QBLike: note counter when the voice got its note (for stealing the oldest) */
+  unsigned long freed;    /* QBLike: note counter when the voice was released (reuse the oldest free) */
   unsigned short priority;
   signed short timbreid;
   signed char channel;
@@ -1851,13 +1868,28 @@ enum op2_flags_t {
   OP2_DOUBLEVOICE = 4,
 };
 
+/* QBLike: MIDI music can use more than one OPL3 (18 voices each). Chip 0 is the one that the
+   AdLib ports and opl_write use; the others are only for MIDI voices, and they are only emulated
+   while they have notes (they fall asleep OPL_CHIP_SLEEP seconds after their last note ends). */
+#ifndef OPL_MIDI_CHIPS
+#define OPL_MIDI_CHIPS 2
+#endif
+#define OPL_CHIP_SLEEP 3
+
 struct opl_t {
   double rs_ph;           /* QBLike: resampler position (chip rate 49716 Hz -> 44100 Hz output) */
   short rs_carry[ 2 ];    /* QBLike: last chip sample of the previous block */
   signed char notes2voices[16][128][2]; /* keeps the map of channel:notes -> voice allocations */
   unsigned short channelpitch[16];      /* per-channel pitch level */
-  unsigned short channelvol[16];        /* per-channel pitch level */
-  struct voicealloc_t voices2notes[18]; /* keeps the map of what voice is playing what note/channel currently */
+  unsigned short channelvol[16];        /* per-channel expression (controller 11) */
+  unsigned short channelmainvol[16];    /* QBLike: per-channel volume (controller 7) */
+  struct voicealloc_t voices2notes[18 * OPL_MIDI_CHIPS]; /* keeps the map of what voice is playing what note/channel currently */
+  int nvoices;            /* QBLike: MIDI voices (18 per chip) */
+  int curchip;            /* QBLike: chip that oplregwr writes to */
+  int awake[OPL_MIDI_CHIPS];    /* QBLike: chip is being emulated */
+  long idle[OPL_MIDI_CHIPS];    /* QBLike: chip samples since its last note ended */
+  unsigned long notecount;      /* QBLike: notes played (voice ages) */
+  struct opl_emu_t opl_emu_extra[OPL_MIDI_CHIPS - 1]; /* QBLike: chips 1.. */
   unsigned char channelprog[16];        /* programs (patches) assigned to channels */
   int opl3; /* flag indicating whether or not the sound module is OPL3-compatible or only OPL2 */
   struct opl_emu_t opl_emu;
@@ -1868,8 +1900,18 @@ struct opl_t {
 };
 
 
+static struct opl_emu_t* opl_chip( opl_t* opl, int c ) {
+    return c == 0 ? &opl->opl_emu : &opl->opl_emu_extra[ c - 1 ];
+}
+
 void oplregwr( opl_t* opl, uint16_t reg, uint8_t data ) {
-    opl_emu_write( &opl->opl_emu, reg, data );
+    opl_emu_write( opl_chip( opl, opl->curchip ), reg, data );
+}
+
+/* QBLike: MIDI voice -> chip; returns the voice number inside that chip and selects the chip */
+static unsigned short opl_voicechip( opl_t* opl, unsigned short voice ) {
+    opl->curchip = voice / 18;
+    return voice % 18;
 }
 
 
@@ -1890,6 +1932,26 @@ void opl_render( opl_t* opl, short* sample_pairs, int sample_pairs_count, float 
     nbuf[ 0 ] = opl->rs_carry[ 0 ]; nbuf[ 1 ] = opl->rs_carry[ 1 ];
     memset( nbuf + 2, 0, (size_t)m * 2 * sizeof( short ) );
     opl_emu_generate( &opl->opl_emu, nbuf + 2, (uint32_t)m, volume );
+    for( int c = 1; c < OPL_MIDI_CHIPS; ++c ) {   /* QBLike: the other chips, while they have notes */
+        if( !opl->awake[ c ] ) continue;
+        static short* ebuf = NULL;
+        static int ecap = 0;
+        if( m > ecap ) {
+            short* eb = (short*) realloc( ebuf, sizeof( short ) * 2 * (size_t)( m + 64 ) );
+            if( !eb ) break;
+            ebuf = eb; ecap = m + 64;
+        }
+        memset( ebuf, 0, (size_t)m * 2 * sizeof( short ) );
+        opl_emu_generate( &opl->opl_emu_extra[ c - 1 ], ebuf, (uint32_t)m, volume );
+        for( int i = 0; i < m * 2; ++i ) {
+            int v = nbuf[ 2 + i ] + ebuf[ i ];
+            nbuf[ 2 + i ] = (short)( v > 32767 ? 32767 : v < -32768 ? -32768 : v );
+        }
+        int busy = 0;
+        for( int v = c * 18; v < c * 18 + 18; ++v ) if( opl->voices2notes[ v ].channel >= 0 ) busy = 1;
+        if( busy ) opl->idle[ c ] = 0;
+        else if( ( opl->idle[ c ] += m ) > OPL_CHIP_SLEEP * 49716L ) opl->awake[ c ] = 0;
+    }
     for( int j = 0; j < sample_pairs_count; ++j ) {
         double p = opl->rs_ph + j * ratio;
         int i0 = (int)p; double f = p - i0;
@@ -2284,32 +2346,8 @@ const unsigned short op1offsets[18] = {0x00,0x01,0x02,0x08,0x09,0x0a,0x10,0x11,0
 const unsigned short op2offsets[18] = {0x03,0x04,0x05,0x0b,0x0c,0x0d,0x13,0x14,0x15,0x103,0x104,0x105,0x10b,0x10c,0x10d,0x113,0x114,0x115};
 
 /* number of melodic voices: 9 by default (OPL2), can go up to 18 (OPL3) */
-static int voicescount = 9;
 
 
-/* 'volume' is in range 0..127 - take care to change only the 'attenuation'
- * part of the register, and never touch the KSL bits */
-static void calc_vol(unsigned char *regbyte, int volume) {
-  int level;
-  /* invert bits and strip out the KSL header */
-  level = ~(*regbyte);
-  level &= 0x3f;
-
-  /* adjust volume */
-  level = (level * volume) / 127;
-
-  /* boundaries check */
-  if (level > 0x3f) level = 0x3f;
-  if (level < 0) level = 0;
-
-  /* invert the bits, as expected by the OPL registers */
-  level = ~level;
-  level &= 0x3f;
-
-  /* final result computation */
-  *regbyte &= 0xC0;  /* zero out all attentuation bits */
-  *regbyte |= level; /* fill in the new attentuation value */
-}
 
 
 /* Initialize hardware upon startup - positive on success, negative otherwise
@@ -2320,9 +2358,12 @@ opl_t* opl_create(void) {
   if (opl == NULL) return NULL;
   memcpy( opl->opl_gmtimbres, opl_gmtimbres_default, sizeof( opl_gmtimbres_default ) );
   opl_emu_init( &opl->opl_emu );
+  for (int c = 1; c < OPL_MIDI_CHIPS; c++) opl_emu_init( &opl->opl_emu_extra[ c - 1 ] );
 
   opl->is_op2 = 0;
   
+  for (int c = 0; c < OPL_MIDI_CHIPS; c++) {   /* QBLike: the same set-up on every chip */
+  opl->curchip = c;
   /* detect the hardware and return error if not found */
   oplregwr(opl, 0x04, 0x60); /* reset both timers by writing 60h to register 4 */
   oplregwr(opl, 0x04, 0x80); /* enable interrupts by writing 80h to register 4 (must be a separate write from the 1st one) */
@@ -2346,13 +2387,12 @@ opl_t* opl_create(void) {
   /*if ((inp(port) & 0x06) == 0) */opl->opl3 = 1;
 
   /* init the hardware */
-  voicescount = 9; /* OPL2 provides 9 melodic voices */
+  
 
   /* enable OPL3 (if detected) and put it into 36 operators mode */
   if (opl->opl3 != 0) {
     oplregwr(opl, 0x105, 1);  /* enable OPL3 mode (36 operators) */
     oplregwr(opl, 0x104, 0);  /* disable four-operator voices */
-    voicescount = 18;          /* OPL3 provides 18 melodic channels */
 
     /* Init the secondary OPL chip
      * NOTE: this I don't do anymore, it turns my Aztech Waverider mute! */
@@ -2366,12 +2406,17 @@ opl_t* opl_create(void) {
   oplregwr(opl, 0x08, 0x40);  /* turn off CSW mode and activate FM synth mode */
   oplregwr(opl, 0xBD, 0x00);  /* set vibrato/tremolo depth to low, set melodic mode */
 
-  for (int x = 0; x < voicescount; x++) {
+  for (int x = 0; x < 18; x++) {
     oplregwr(opl, 0x20 + op1offsets[x], 0x1);     /* set the modulator's multiple to 1 */
     oplregwr(opl, 0x20 + op2offsets[x], 0x1);     /* set the modulator's multiple to 1 */
     oplregwr(opl, 0x40 + op1offsets[x], 0x10);    /* set volume of all channels to about 40 dB */
     oplregwr(opl, 0x40 + op2offsets[x], 0x10);    /* set volume of all channels to about 40 dB */
   }
+
+  }
+  opl->curchip = 0;
+  opl->nvoices = opl->opl3 ? 18 * OPL_MIDI_CHIPS : 9;
+  opl->awake[0] = 1;
 
   opl_clear(opl);
   /* all done */
@@ -2387,10 +2432,12 @@ void opl_destroy(opl_t* opl) {
   opl_clear(opl);
 
   /* set volume to lowest level on all voices */
-  for (x = 0; x < voicescount; x++) {
-    oplregwr(opl, 0x40 + op1offsets[x], 0x1f);
-    oplregwr(opl, 0x40 + op2offsets[x], 0x1f);
+  for (x = 0; x < opl->nvoices; x++) {
+    int v = opl_voicechip(opl, x);
+    oplregwr(opl, 0x40 + op1offsets[v], 0x1f);
+    oplregwr(opl, 0x40 + op2offsets[v], 0x1f);
   }
+  opl->curchip = 0;
 
   /* if OPL3, switch the chip back into its default OPL2 mode */
   if (opl->opl3 != 0) oplregwr(opl, 0x105, 0);
@@ -2401,16 +2448,20 @@ void opl_destroy(opl_t* opl) {
 }
 
 void opl_noteoff(opl_t* opl, unsigned short voice) {
+  voice = opl_voicechip(opl, voice);
   /* if voice is one of the OPL3 set, adjust it and route over secondary OPL port */
   if (voice >= 9) {
     oplregwr(opl, 0x1B0 + voice - 9, 0);
   } else {
     oplregwr(opl, 0xB0 + voice, 0);
   }
+  opl->curchip = 0;
 }
 
 
 void opl_noteon(opl_t* opl, unsigned short voice, unsigned int note, int pitch) {
+  if (voice / 18 > 0 && !opl->awake[voice / 18]) { opl->awake[voice / 18] = 1; opl->idle[voice / 18] = 0; }
+  voice = opl_voicechip(opl, voice);
   unsigned int freq = freqtable[note];
   unsigned int octave = octavetable[note];
   /* QBLike: with the built-in GM timbres the table plays one octave high (note 69 gave 880 Hz) */
@@ -2438,24 +2489,29 @@ void opl_noteon(opl_t* opl, unsigned short voice, unsigned int note, int pitch) 
 
   oplregwr(opl, 0xA0 + voice, freq & 0xff); /* set lowfreq */
   oplregwr(opl, 0xB0 + voice, (freq >> 8) | (octave << 2) | 32); /* KEY ON + hifreq + octave */
+  opl->curchip = 0;
 }
 
 
 /* turns off all notes */
 void opl_clear(opl_t* opl) {
   int x, y;
-  for (x = 0; x < voicescount; x++) opl_noteoff(opl, x);
+  for (x = 0; x < opl->nvoices; x++) opl_noteoff(opl, x);
 
   /* reset the percussion bits at the 0xBD register */
-  oplregwr(opl, 0xBD, 0);
+  for (x = 0; x < OPL_MIDI_CHIPS; x++) { opl->curchip = x; oplregwr(opl, 0xBD, 0); }
+  opl->curchip = 0;
 
   /* mark all voices as unused */
-  for (x = 0; x < voicescount; x++) {
+  for (x = 0; x < opl->nvoices; x++) {
     opl->voices2notes[x].channel = -1;
     opl->voices2notes[x].note = -1;
     opl->voices2notes[x].timbreid = -1;
     opl->voices2notes[x].voiceindex = 0xFF;
+    opl->voices2notes[x].started = 0;
+    opl->voices2notes[x].freed = 0;
   }
+  opl->notecount = 0;
 
   /* mark all notes as unallocated */
   for (x = 0; x < 16; x++) {
@@ -2466,10 +2522,12 @@ void opl_clear(opl_t* opl) {
   }
 
   /* pre-set emulated channel patches to default GM ids and reset all
-   * per-channel volumes */
+   * per-channel volumes (QBLike: program 0 on every channel, as General MIDI says; dos-like gave
+   * channel n program n) */
   for (x = 0; x < 16; x++) {
-    opl_midi_changeprog(opl,x, x);
+    opl_midi_changeprog(opl,x, 0);
     opl->channelvol[x] = 127;
+    opl->channelmainvol[x] = 100;   /* General MIDI default */
   }
 }
 
@@ -2481,7 +2539,7 @@ void opl_midi_pitchwheel(opl_t* opl, int channel, int pitchwheel) {
 //  opl->channelpitch[channel] = pitchwheel;
   /* check all active voices to see who is playing on given channel now, and
    * recompute all playing notes for this channel with the new pitch TODO */
-  for (x = 0; x < voicescount; x++) {
+  for (x = 0; x < opl->nvoices; x++) {
     if (opl->voices2notes[x].channel != channel) continue;
     
     opl_timbre_t* timbre = opl->voices2notes[x].voiceindex == 0
@@ -2496,12 +2554,18 @@ void opl_midi_pitchwheel(opl_t* opl, int channel, int pitchwheel) {
 void opl_midi_controller(opl_t* opl, int channel, int id, int value) {
   int x;
   switch (id) {
+    case 7: /* QBLike: channel volume */
+      opl->channelmainvol[channel] = value;
+      break;
     case 11: /* "Expression" (meaning "channel volume") */
       opl->channelvol[channel] = value;
       break;
+    case 121: /* QBLike: reset all controllers (expression back to full; volume stays) */
+      opl->channelvol[channel] = 127;
+      break;
     case 123: /* 'all notes off' */
     case 120: /* 'all sound off' - I map it to 'all notes off' for now, not perfect but better than not handling it at all */
-      for (x = 0; x < voicescount; x++) {
+      for (x = 0; x < opl->nvoices; x++) {
         if (opl->voices2notes[x].channel != channel) continue;
         opl_midi_noteoff(opl, channel, opl->voices2notes[x].note);
       }
@@ -2518,6 +2582,7 @@ void opl_midi_changeprog(opl_t* opl,int channel, int program) {
 
 
 void opl_loadinstrument(opl_t* opl, int voice, opl_timbre_t *timbre) {
+  voice = opl_voicechip(opl, voice);
   /* KSL (key level scaling) / attenuation */
   oplregwr(opl, 0x40 + op1offsets[voice], timbre->modulator_40);
   oplregwr(opl, 0x40 + op2offsets[voice], timbre->carrier_40 | 0x3f); /* force volume to 0, it will be reajusted during 'note on' */
@@ -2548,19 +2613,40 @@ void opl_loadinstrument(opl_t* opl, int voice, opl_timbre_t *timbre) {
   } else {
     oplregwr(opl, 0xC0 + voice, timbre->feedconn);
   }
-
+  opl->curchip = 0;
 }
 
 
 /* adjust the volume of the voice (in the usual MIDI range of 0..127) */
-static void voicevolume(opl_t* opl, unsigned short voice, const opl_timbre_t* timbre, int volume) {
+/* QBLike: General MIDI volume curve. Velocity, channel volume (controller 7) and expression
+   (controller 11) each attenuate 40*log10(value/127) dB, the curve of the GM specification and of
+   wavetable synths. It is added to the carrier's total level in 0.75 dB steps. dos-like scaled
+   the total level linearly, which is twice as steep in dB (a channel at volume 78 lost 18 dB
+   instead of 8.5). Table: attenuation in 1/8 steps of 0.75 dB. */
+static const unsigned short opl_gm_atten8[128] = {
+  9999,898,769,694,641,599,566,537,512,490,471,453,437,422,409,396,
+  384,373,362,352,343,333,325,317,309,301,294,287,280,274,267,261,
+  255,250,244,239,234,229,224,219,214,210,205,201,196,192,188,184,
+  180,176,173,169,165,162,158,155,152,148,145,142,139,136,133,130,
+  127,124,121,118,116,113,110,108,105,103,100,98,95,93,90,88,
+  86,83,81,79,77,74,72,70,68,66,64,62,60,58,56,54,
+  52,50,48,46,44,42,41,39,37,35,33,32,30,28,27,25,
+  23,22,20,18,17,15,14,12,11,9,7,6,4,3,1,0
+};
+
+static void voicevolume(opl_t* opl, unsigned short voice, const opl_timbre_t* timbre, int velocity, int channel) {
   unsigned char carrierval = timbre->carrier_40;
-  if (volume == 0) {
+  int v7 = opl->channelmainvol[channel] & 127, v11 = opl->channelvol[channel] & 127;
+  velocity &= 127;
+  if (velocity == 0 || v7 == 0 || v11 == 0) {
     carrierval |= 0x3f;
   } else {
-    calc_vol(&carrierval, volume);
+    int level = ( carrierval & 0x3f ) + ( opl_gm_atten8[velocity] + opl_gm_atten8[v7] + opl_gm_atten8[v11] + 4 ) / 8;
+    carrierval = ( carrierval & 0xC0 ) | ( level > 0x3f ? 0x3f : level );
   }
+  voice = opl_voicechip(opl, voice);
   oplregwr(opl, 0x40 + op2offsets[voice], carrierval);
+  opl->curchip = 0;
 }
 
 
@@ -2584,9 +2670,6 @@ void opl_midi_noteon_op2(opl_t* opl, int channel, int note, int velocity, int vi
       return;
   }
   int x, voice = -1;
-  int lowestpriority = 0xFFFF;
-  int highestvoiceindex = -1;
-  int lowestpriorityvoice = -1;
   int instrument;
 
   /* get the instrument to play */
@@ -2601,33 +2684,34 @@ void opl_midi_noteon_op2(opl_t* opl, int channel, int note, int velocity, int vi
   /* if note already playing, then reuse its voice to avoid leaving a stuck voice */
   if (opl->notes2voices[channel][note][vindex] >= 0) {
     voice = opl->notes2voices[channel][note][vindex];
+    opl_noteoff(opl, voice);   /* QBLike: key off first, so the note is struck again */
   } else {
-    /* else find a free voice, possibly with the right timbre, or at least locate the oldest note */
-    for (x = 0; x < voicescount; x++) {
-      if (opl->voices2notes[x].channel < 0) {
-        voice = x; /* preselect this voice, but continue looking */
-        /* if the instrument is right, do not look further */
-        if (opl->voices2notes[x].timbreid == instrument && opl->voices2notes[x].voiceindex == vindex) {
-          break;
-        }
-      }
-      if (opl->voices2notes[x].priority < lowestpriority) {
-        /* 2nd instrumental voice should not overwrite 1st instrumental voice */
-        /* also prefer 2nd instrumental voices when possible */
-        if (opl->voices2notes[x].voiceindex >= vindex && opl->voices2notes[x].voiceindex >= highestvoiceindex) {
-          lowestpriorityvoice = x;
-          lowestpriority = opl->voices2notes[x].priority;
-          highestvoiceindex = opl->voices2notes[x].voiceindex;
-        }
-      }
+    /* QBLike: voice allocation.
+     * - A free voice: the one released longest ago, so the release of recent notes keeps sounding
+     *   (dos-like took the voice that had just been released, which also cut its release short).
+     *   The voices of a chip that is asleep count as just released, so it is only woken up when
+     *   the awake chips have no free voice.
+     * - No free voice: take the oldest note. Second voices of double-voice instruments go first,
+     *   then melodic notes, and drums last (a second voice only takes another second voice). */
+    unsigned long best = 0;
+    for (x = 0; x < opl->nvoices; x++) {
+      if (opl->voices2notes[x].channel >= 0) continue;
+      unsigned long age = opl->awake[x / 18] ? opl->notecount - opl->voices2notes[x].freed + 1 : 0;
+      if (voice < 0 || age > best) { voice = x; best = age; }
     }
-    /* if no free voice available, then abort the oldest one */
     if (voice < 0) {
-      if (lowestpriorityvoice < 0) {
-        /* no suitable voice found to abort */
-        return;
+      int bestclass = -1;
+      for (x = 0; x < opl->nvoices; x++) {
+        struct voicealloc_t* va = &opl->voices2notes[x];
+        int cls;
+        if (va->voiceindex != 0) cls = 3;          /* second voice */
+        else if (vindex != 0) continue;            /* a second voice never takes a first voice */
+        else if (va->channel != 9) cls = 2;        /* melodic */
+        else cls = 1;                              /* drum */
+        unsigned long age = opl->notecount - va->started + 1;
+        if (cls > bestclass || (cls == bestclass && age > best)) { voice = x; bestclass = cls; best = age; }
       }
-      voice = lowestpriorityvoice;
+      if (voice < 0) return; /* no suitable voice found to abort */
       opl_midi_noteoff_op2(opl, opl->voices2notes[voice].channel, opl->voices2notes[voice].note, opl->voices2notes[voice].voiceindex);
     }
   }
@@ -2641,19 +2725,12 @@ void opl_midi_noteon_op2(opl_t* opl, int channel, int note, int velocity, int vi
   /* update states */
   opl->voices2notes[voice].channel = channel;
   opl->voices2notes[voice].note = note;
-  opl->voices2notes[voice].priority = ((16 - channel) << 8) | 0xff; /* lower channels must have priority */
   opl->voices2notes[voice].voiceindex = vindex;
+  opl->voices2notes[voice].started = ++opl->notecount;
   opl->notes2voices[channel][note][vindex] = voice;
-  
-  /* second OP2 voice has lower priority */
-  if (vindex != 0) {
-    int reducedprio = (int)opl->voices2notes[voice].priority - OP2_2NDVOICE_PRIORITY_PENALTY;
-    if (reducedprio < 0) reducedprio = 0;
-    opl->voices2notes[voice].priority = (unsigned short)reducedprio;
-  }
 
   /* set the requested velocity on the voice */
-  voicevolume(opl, voice, timbre, velocity * opl->channelvol[channel] / 127);
+  voicevolume(opl, voice, timbre, velocity, channel);
 
   /* trigger NOTE_ON on the OPL, take care to apply the 'finetune' pitch correction, too */
   if (channel == 9) { /* percussion channel doesn't provide a real note, so I */
@@ -2663,16 +2740,13 @@ void opl_midi_noteon_op2(opl_t* opl, int channel, int note, int velocity, int vi
     opl_noteon(opl, voice, note + timbre->noteoffset, opl->channelpitch[channel] + timbre->finetune);
   }
 
-  /* reajust all priorities */
-  for (x = 0; x < voicescount; x++) {
-    if (opl->voices2notes[x].priority > 0) opl->voices2notes[x].priority -= 1;
-  }
 }
 
 void opl_midi_noteon(opl_t* opl, int channel, int note, int velocity) {
-  /* play 2nd instrumental voice first just in case */
-  opl_midi_noteon_op2(opl, channel, note, velocity, 1);
+  /* QBLike: the main voice first, so the second voice of a double-voice instrument can't take the
+     last free voice from it */
   opl_midi_noteon_op2(opl, channel, note, velocity, 0);
+  opl_midi_noteon_op2(opl, channel, note, velocity, 1);
 }
 
 void opl_midi_noteoff_op2(opl_t* opl, int channel, int note, int vindex) {
@@ -2684,6 +2758,7 @@ void opl_midi_noteoff_op2(opl_t* opl, int channel, int note, int vindex) {
     opl->voices2notes[voice].note = -1;
     opl->voices2notes[voice].priority = -1;
     opl->voices2notes[voice].voiceindex = 0xFF;
+    opl->voices2notes[voice].freed = opl->notecount;
     opl->notes2voices[channel][note][vindex] = -1;
   }
 }

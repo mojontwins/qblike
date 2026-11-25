@@ -82,6 +82,9 @@ Todo lo que un juego puede ver funciona como en DirectQB, con estas excepciones:
   ranuras de sonido). Los sonidos son WAV de 8 bits mono, como en DirectQB. Las voces por encima de 12
   comparten los 12 canales de QBLike. `DQBsetVoiceVol` y `DQBsetVolume` se aplican desde el siguiente
   `DQBplaySound`. QBLike no puede pausar sonidos: `DQBpauseSound` los detiene y `DQBresumeSound` no hace nada.
+- **`DQBget` fuera de la capa.** Una caja que queda en parte fuera de la capa se lee de la memoria
+  de la capa de forma lineal (las filas se continúan), como en el original; lo que queda pasado el
+  final de la capa se lee como 0.
 - **Joystick.** No hay: `DQBjoyDetected` devuelve `FALSE` y el resto de funciones de joystick, 0.
 - **Ratón.** El cursor es la flecha de QBLike: `DQBsetMouseShape` y `DQBsetMouseSpeed` se ignoran.
   `DQBsetMousePos` no puede mover el puntero del sistema, así que desplaza la posición que devuelven las

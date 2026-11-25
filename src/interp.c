@@ -2101,7 +2101,8 @@ static int exec(Frame *f, int pc) {
                     if (nl > 1000) nl = 1000;
                     memcpy(buf, nm, (size_t)nl);
                     free(nm);
-                    snd_music_play(buf, nl, s->i2);
+                    if (s->i1 == 3) snd_music_bank(buf, nl);
+                    else snd_music_play(buf, nl, s->i2);
                 }
                 pc++;
                 break;

@@ -795,6 +795,22 @@ static void mq_push(int type) {
     mqt = n;
 }
 static uint8_t scan_down[256];
+/* A key pressed and released within one batch of window events (a quick tap, or a slow machine
+   drawing the window) would never be seen as held by MULTIKEY. Each key stays down for at least
+   KEY_MIN_HOLD seconds; a release that comes earlier is applied by a later kb_poll. */
+#define KEY_MIN_HOLD 0.04
+static double scan_t[256];
+static uint8_t scan_rel[256];
+static void scan_press(int sc) { scan_down[sc] = 1; scan_rel[sc] = 0; scan_t[sc] = sys_time(); }
+static void scan_release(int sc) {
+    if (scan_down[sc] && sys_time() - scan_t[sc] < KEY_MIN_HOLD) scan_rel[sc] = 1;
+    else { scan_down[sc] = 0; scan_rel[sc] = 0; }
+}
+static void scan_late_releases(void) {
+    double t = sys_time();
+    for (int i = 0; i < 256; i++)
+        if (scan_rel[i] && t - scan_t[i] >= KEY_MIN_HOLD) { scan_down[i] = 0; scan_rel[i] = 0; }
+}
 int kb_scan_down(int sc) { return sc >= 0 && sc < 256 ? scan_down[sc] : 0; }
 
 typedef struct KeyMap { int vk, scan; } KeyMap;
@@ -923,6 +939,7 @@ static void push_cp(int cp) {
 }
 
 void kb_poll(void) {
+    scan_late_releases();
     enum keycode_t *keys = readkeys();
     const char *chars = readchars();
     int cps[256];
@@ -941,18 +958,18 @@ void kb_poll(void) {
             else if (alt_clean && display_owner_ide && !keydown_state[KEY_RMENU]) {
                 alt_clean = 0;
                 keydown_state[vk] = 0;
-                if (sc) { last_scan = sc | 0x80; scan_down[sc] = 0; }
+                if (sc) { last_scan = sc | 0x80; scan_release(sc); }
                 kbq_push(0xF000);
                 continue;
             }
         } else if (!released) alt_clean = 0;
         if (released) {
             keydown_state[vk] = 0;
-            if (sc) { last_scan = sc | 0x80; scan_down[sc] = 0; }
+            if (sc) { last_scan = sc | 0x80; scan_release(sc); }
             continue;
         }
         keydown_state[vk] = 1;
-        if (sc) { last_scan = sc; scan_down[sc] = 1; }
+        if (sc) { last_scan = sc; scan_press(sc); }
         /* Break: Ctrl+Pause (Ctrl+Break), Ctrl+Scroll Lock, and Ctrl+Alt+Esc for keyboards without a Break
            key. Only while a program runs; in the editor these keys do nothing (no Break left pending). */
         if (vk == KEY_CANCEL || ((vk == KEY_PAUSE || vk == KEY_SCROLL) && m_ctrl()) ||

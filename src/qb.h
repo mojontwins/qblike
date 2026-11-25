@@ -493,6 +493,7 @@ void snd_sample_stop(int ch);
 int  snd_sample_busy(int ch);
 void snd_music_play(const char *name, int nl, int loop);
 void snd_music_stop(void);
+void snd_music_bank(const char *name, int nl);
 void snd_music_volume(int v);
 int  snd_music_playing(void);
 void dos_setfullscreen(int on);   /* dos-like: 1 fullscreen, 0 window */

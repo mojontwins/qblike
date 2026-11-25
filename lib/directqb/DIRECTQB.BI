@@ -615,8 +615,38 @@ END SUB
 SUB DQBget (Layer, x1, y1, x2, y2, BufSeg, BufOff)
   IF dqbVGA = 0 THEN dqbVGAchk
   IF Layer <> dqbML THEN dqbUse Layer
-  GET (x1, y1)-(x2, y2), SEG BufSeg, BufOff
+  IF x1 >= 0 AND y1 >= 0 AND x2 <= 319 AND y2 <= 199 AND x1 <= x2 AND y1 <= y2 THEN
+    GET (x1, y1)-(x2, y2), SEG BufSeg, BufOff
+  ELSE
+    dqbGetRaw x1, y1, x2, y2, BufSeg, BufOff
+  END IF
   IF Layer <> dqbML THEN dqbDone
+END SUB
+
+' DQBget of a box that is partly off the layer: DirectQB didn't check, it read the layer
+' memory linearly (y * 320 + x); pixels outside the 64000 bytes come out as 0
+SUB dqbGetRaw (ax, ay, bx, by, s, o)
+  x1 = ax: x2 = bx: y1 = ay: y2 = by
+  IF x2 < x1 THEN SWAP x1, x2
+  IF y2 < y1 THEN SWAP y1, y2
+  w& = x2 - x1 + 1: h& = y2 - y1 + 1
+  r$ = SPACE$(w&)
+  o& = dqbU16&(o)
+  DEF SEG = s
+  v& = (w& * 8) AND &HFFFF&
+  POKE o&, v& AND 255: POKE o& + 1, v& \ 256
+  POKE o& + 2, h& AND 255: POKE o& + 3, (h& \ 256) AND 255
+  FOR j& = 0 TO h& - 1
+    DEF SEG = &HA000
+    FOR i& = 0 TO w& - 1
+      a& = ((y1 + j&) * 320& + x1 + i&) AND &HFFFF&
+      IF a& < 64000 THEN MID$(r$, i& + 1, 1) = CHR$(PEEK(a&)) ELSE MID$(r$, i& + 1, 1) = CHR$(0)
+    NEXT
+    DEF SEG = s
+    b& = o& + 4 + j& * w&
+    FOR i& = 0 TO w& - 1: POKE b& + i&, ASC(MID$(r$, i& + 1, 1)): NEXT
+  NEXT
+  DEF SEG
 END SUB
 
 SUB DQBput (Layer, x, y, BufSeg, BufOff)
