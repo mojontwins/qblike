@@ -116,6 +116,7 @@ SCREEN FULL                                ' NEW: full screen (SCREEN WINDOW: ba
 PUT buf%(0), (x, y), ship%(0), MASK        ' NEW: draw into an image buffer (SCREEN 13), then PUT it
 PUT (x, y), SEG VARSEG(a%(0)), VARPTR(a%(0))  ' NEW: images by address; PEEK/POKE see the arrays
 SCREEN 13, , 1, 0: PCOPY 1, 0              ' NEW: SCREEN 13 has 64 pages
+PUT #1, , map%()                           ' NEW: a whole array to a BINARY file (GET reads it back)
 ```
 
 In QBLike, `PUT` clips the image instead of raising an error when it goes off the screen (or the `CLIP` area).
@@ -414,6 +415,7 @@ SCREEN FULL                                ' NUEVO: pantalla completa (SCREEN WI
 PUT buf%(0), (x, y), nave%(0), MASK        ' NUEVO: dibuja en un búfer de imagen (SCREEN 13) y luego PUT
 PUT (x, y), SEG VARSEG(a%(0)), VARPTR(a%(0))  ' NUEVO: imágenes por dirección; PEEK/POKE ven los arrays
 SCREEN 13, , 1, 0: PCOPY 1, 0              ' NUEVO: SCREEN 13 tiene 64 páginas
+PUT #1, , mapa%()                          ' NUEVO: un array entero a un archivo BINARY (GET lo lee)
 ```
 
 En QBLike, `PUT` recorta la imagen en lugar de dar error cuando se sale de la pantalla (o del área de `CLIP`).

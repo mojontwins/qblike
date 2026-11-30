@@ -1634,7 +1634,12 @@ static void compile_getput_file(int op) {
     ST(si)->e1 = parse_num_expr();
     if (acceptop(',')) {
         if (!isop(',') && !at_stmt_end()) ST(si)->e2 = parse_num_expr();
-        if (acceptop(',')) ST(si)->e3 = parse_lvalue();
+        if (acceptop(',')) {
+            /* QBLike: GET/PUT #n, [pos], array() reads or writes a whole array (BINARY files) */
+            if (cur()->k == TK_ID && peekn(1)->k == TK_OP && peekn(1)->kw == '(' && peekn(2)->k == TK_OP && peekn(2)->kw == ')')
+                ST(si)->e3 = parse_array_ref_arg();
+            else ST(si)->e3 = parse_lvalue();
+        }
     }
 }
 

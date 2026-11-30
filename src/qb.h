@@ -552,6 +552,7 @@ void file_put(int fn, double rec, int hasrec, Value *v);
 int  file_column(int fn);
 int  file_isopen(int fn);
 int  file_mode(int fn);
+void file_array(int fn, double pos, int haspos, Array *a, int put);
 void file_field(int fn, int n, int *widths, Value **vars);
 void file_files(const char *spec, int len);
 

@@ -2382,6 +2382,13 @@ static int exec_stmts(Frame *f, int pc, int lvmark) {
             case S_GETF: case S_PUTF: {
                 int fn = (int)qb_round_even(evn(s->e1));
                 double rec = s->e2 ? evn(s->e2) : 0;
+                if (s->e3 && s->e3->op == E_ARRWHOLE) {   /* QBLike: a whole array */
+                    Array *a = arr_slot(s->e3->scope, s->e3->idx);
+                    if (!a->alive) rt_error(9);
+                    file_array(fn, rec, s->e2 != NULL, a, s->op == S_PUTF);
+                    pc++;
+                    break;
+                }
                 Value *v = s->e3 ? lval(s->e3) : NULL;
                 if (s->op == S_GETF) file_get(fn, rec, s->e2 != NULL, v);
                 else file_put(fn, rec, s->e2 != NULL, v);

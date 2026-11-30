@@ -426,6 +426,39 @@ void file_put(int fn, double rec, int hasrec, Value *v) {
     free(buf);
 }
 
+/* QBLike: GET/PUT #n, [pos], array(): the bytes of every element, in memory order (as BSAVE
+   would write them). Numeric arrays are copied in one go; STRING * n and TYPE arrays element
+   by element. BINARY files only. */
+int arr_elemsize(Array *a);
+uint8_t *arr_bytes(Array *a);
+void file_array(int fn, double pos, int haspos, Array *a, int put) {
+    QFile *f = getf(fn);
+    if (f->mode != FM_BINARY) rt_error(54);
+    int es = arr_elemsize(a);
+    if (es <= 0) rt_error(13);   /* variable-length strings have no fixed size */
+    if (haspos) {
+        if (pos < 1) rt_error(63);
+        fflush(f->fp);
+        fseek(f->fp, (long)pos - 1, SEEK_SET);
+    } else fseek(f->fp, 0, SEEK_CUR);
+    uint8_t *d = arr_bytes(a);
+    if (d) {
+        size_t n = (size_t)a->count * (size_t)es;
+        if (put) { fwrite(d, 1, n, f->fp); fflush(f->fp); }
+        else {
+            size_t got = fread(d, 1, n, f->fp);
+            if (got < n) memset(d + got, 0, n - got);   /* past the end of the file: zeros, as GET */
+            if (a->t == T_SNG || a->t == T_DBL)         /* bytes that are not numbers become 0 */
+                for (long i = 0; i < a->count; i++) { double x = arr_getn(a, i); if (x != x || x - x != 0) arr_setn(a, i, 0); }
+        }
+        return;
+    }
+    for (long i = 0; i < a->count; i++) {
+        if (put) file_put(fn, 0, 0, &a->v[i]);
+        else file_get(fn, 0, 0, &a->v[i]);
+    }
+}
+
 void file_field(int fn, int n, int *widths, Value **vars) {
     QFile *f = getf(fn);
     if (f->mode != FM_RANDOM) rt_error(54);

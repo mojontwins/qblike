@@ -27,6 +27,7 @@ La única diferencia de comportamiento con QBasic es que `PUT` recorta la imagen
   - [LOADPAL](#loadpal)
   - [LOADPNG](#loadpng)
   - [PERLIN](#perlin)
+  - [GET / PUT # con arrays enteros](#get--put--con-arrays-enteros)
   - [SCREEN 3 (PCjr / Tandy 1000)](#screen-3-pcjr--tandy-1000)
   - [SCREEN FULL / SCREEN WINDOW](#screen-full--screen-window)
   - [DIR$, CURDIR$ y SETMEM (funciones de QuickBASIC)](#dir-curdir-y-setmem-funciones-de-quickbasic)
@@ -632,6 +633,31 @@ FOR x = 0 TO 319
     h = 120 + PERLIN(x / 64, 0, 0, 4) * 50
     LINE (x, 199)-(x, h), 6: LINE (x, h)-(x, h - 3), 2
 NEXT
+```
+
+---
+
+### GET / PUT # con arrays enteros
+
+```
+GET #n, [posición&], nombrearray()
+PUT #n, [posición&], nombrearray()
+```
+
+Con los paréntesis vacíos, `GET` y `PUT` de archivos leen o escriben **un array entero** de una vez en un
+archivo abierto `FOR BINARY`: los bytes de todos sus elementos, en el orden de la memoria (el mismo que
+usan `BSAVE` y `VARPTR`). Los arrays de números se copian a la velocidad del disco: un array de 17 MB se
+guarda en unos milisegundos, lo que sirve para guardar partidas o mapas enormes.
+
+- Vale para arrays de números, de `STRING * n` y de registros `TYPE`; con cadenas de longitud variable da
+  *Type mismatch*, y en un archivo que no es `BINARY`, *Bad file mode*.
+- Si el archivo se acaba antes, el resto de elementos queda a 0, como con `GET` de una variable.
+
+```basic
+DIM mapa%(255, 127, 255)
+OPEN "MUNDO.DAT" FOR BINARY AS #1
+PUT #1, , mapa%()
+CLOSE #1
 ```
 
 ---

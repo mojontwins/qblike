@@ -1215,6 +1215,8 @@ surface, data:  arrayname[(index%)]  |  SEG segment%, offset%
 
 Files: reads a record from a file opened FOR RANDOM, or bytes from a file opened FOR BINARY, into variable (or the FIELD buffer). record& is the record number (RANDOM) or byte position (BINARY), counting from 1; omitted, the next one is read.
 
+QBLike extension: GET \#n, \[position&\], arrayname() (empty parentheses) reads a whole array from a BINARY file in one go: the bytes of every element in memory order, as PUT \#n, , arrayname() wrote them. Numeric arrays are read at full disk speed (a 17 MB array in a few milliseconds).
+
 Graphics: stores the rectangle between the two points in a numeric array, to draw it later with PUT. The array needs 4 + INT((width \* bitsperpixel + 7) / 8) \* planes \* height bytes (SCREEN 13: 4 + width \* height).
 
 ```
@@ -2365,7 +2367,7 @@ surface, data:  arrayname[(index%)]  |  SEG segment%, offset%
 actionverb: PSET, PRESET, AND, OR, XOR (default) or MASK
 ```
 
-Writes to a file, or draws an image captured with GET. MASK (QBLike extension) skips pixels of color 0, so sprites can have transparent backgrounds: PUT (x%, y%), sprite%(0), MASK In QBLike PUT is clipped to the CLIP rectangle instead of failing when the image is partly or totally off-screen.
+Writes to a file, or draws an image captured with GET. QBLike extension: PUT \#n, \[position&\], arrayname() (empty parentheses) writes a whole array to a BINARY file in one go (see GET). MASK (QBLike extension) skips pixels of color 0, so sprites can have transparent backgrounds: PUT (x%, y%), sprite%(0), MASK In QBLike PUT is clipped to the CLIP rectangle instead of failing when the image is partly or totally off-screen.
 
 QBLike extensions (SCREEN 13):
 

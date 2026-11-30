@@ -28,6 +28,7 @@ The only behavior difference from QBasic is that `PUT` clips the image instead o
   - [LOADPAL](#loadpal)
   - [LOADPNG](#loadpng)
   - [PERLIN](#perlin)
+  - [GET / PUT # with whole arrays](#get--put--with-whole-arrays)
   - [SCREEN 3 (PCjr / Tandy 1000)](#screen-3-pcjr--tandy-1000)
   - [SCREEN FULL / SCREEN WINDOW](#screen-full--screen-window)
   - [DIR$, CURDIR$ and SETMEM (QuickBASIC functions)](#dir-curdir-and-setmem-quickbasic-functions)
@@ -625,6 +626,31 @@ FOR x = 0 TO 319
     h = 120 + PERLIN(x / 64, 0, 0, 4) * 50
     LINE (x, 199)-(x, h), 6: LINE (x, h)-(x, h - 3), 2
 NEXT
+```
+
+---
+
+### GET / PUT # with whole arrays
+
+```
+GET #n, [position&], arrayname()
+PUT #n, [position&], arrayname()
+```
+
+With empty parentheses, file `GET` and `PUT` read or write **a whole array** in one go, in a file opened
+`FOR BINARY`: the bytes of all its elements, in memory order (the same order `BSAVE` and `VARPTR` use).
+Numeric arrays are copied at disk speed: a 17 MB array is saved in a few milliseconds, which is handy for
+saved games or huge maps.
+
+- It works with arrays of numbers, of `STRING * n` and of `TYPE` records; with variable-length strings
+  it gives *Type mismatch*, and on a file that is not `BINARY`, *Bad file mode*.
+- If the file ends early, the remaining elements are set to 0, as with `GET` of a variable.
+
+```basic
+DIM map%(255, 127, 255)
+OPEN "WORLD.DAT" FOR BINARY AS #1
+PUT #1, , map%()
+CLOSE #1
 ```
 
 ---
