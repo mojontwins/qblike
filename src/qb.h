@@ -72,11 +72,32 @@ typedef struct Array {
     int nd;
     int lb[8], ub[8];
     int count;
-    Value *v;
+    Value *v;           /* elements of STRING and TYPE arrays */
+    uint8_t *d;         /* elements of numeric arrays, packed as in QBasic memory (2, 4 or 8 bytes) */
     uint8_t dynamic;    /* REDIM-able */
     uint8_t alive;      /* dimensioned */
     uint8_t prealloc;   /* static array allocated at program start (constant bounds) */
 } Array;
+
+/* numeric arrays are packed: INTEGER 2 bytes, LONG and SINGLE 4, DOUBLE 8 per element */
+#define ARR_PACKED(a) IS_NUM((a)->t)
+static inline double arr_getn(const Array *a, long i) {
+    switch (a->t) {
+        case T_INT: return ((const int16_t *)a->d)[i];
+        case T_LNG: return ((const int32_t *)a->d)[i];
+        case T_SNG: return ((const float *)a->d)[i];
+        default: return ((const double *)a->d)[i];
+    }
+}
+/* v must already fit the type (fit_num) */
+static inline void arr_setn(Array *a, long i, double v) {
+    switch (a->t) {
+        case T_INT: ((int16_t *)a->d)[i] = (int16_t)v; break;
+        case T_LNG: ((int32_t *)a->d)[i] = (int32_t)v; break;
+        case T_SNG: ((float *)a->d)[i] = (float)v; break;
+        default: ((double *)a->d)[i] = v; break;
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* Lexer                                                              */
@@ -100,10 +121,10 @@ enum { OP_LE = 256, OP_GE, OP_NE };
  X(FILEATTR) X(FILES) X(FIX) X(FOR) X(FRE) X(FREEFILE) X(FUNCTION) X(GET) X(GOSUB) \
  X(GOTO) X(HEX_S) X(IF) X(IMP) X(INKEY_S) X(INP) X(INPUT) X(INPUT_S) X(INSTR) X(INT) \
  X(INTEGER) X(IOCTL) X(IOCTL_S) X(IS) X(KEY) X(KILL) X(LBOUND) X(LCASE_S) X(LEFT_S) \
- X(LEN) X(LET) X(LINE) X(LIST) X(LOADBMP) X(LOADGIF) X(LOADPAL) X(LOC) X(LOCATE) X(LOCK) X(LOF) X(LOG) X(LONG) X(LOOP) \
+ X(LEN) X(LET) X(LINE) X(LIST) X(LOADBMP) X(LOADGIF) X(LOADPAL) X(LOADPNG) X(LOC) X(LOCATE) X(LOCK) X(LOF) X(LOG) X(LONG) X(LOOP) \
  X(LPOS) X(LPRINT) X(LSET) X(LTRIM_S) X(MID_S) X(MKD_S) X(MKDIR) X(MKDMBF_S) X(MKI_S) \
  X(MKL_S) X(MKS_S) X(MKSMBF_S) X(MOD) X(MOUSE) X(MULTIKEY) X(NAME) X(NEXT) X(NOT) X(OCT_S) X(OFF) X(ON) \
- X(OPEN) X(OPTION) X(OR) X(OUT) X(OUTPUT) X(PAINT) X(PALETTE) X(PCOPY) X(PEEK) X(PEN) \
+ X(OPEN) X(OPTION) X(OR) X(OUT) X(OUTPUT) X(PAINT) X(PALETTE) X(PCOPY) X(PEEK) X(PEN) X(PERLIN) \
  X(PLAY) X(PMAP) X(POINT) X(POKE) X(POS) X(PRESERVE) X(PRESET) X(PRINT) X(PSET) X(PUT) \
  X(RANDOM) X(RANDOMIZE) X(READ) X(REDIM) X(REM) X(RESET) X(RESTORE) X(RESUME) \
  X(RETURN) X(RIGHT_S) X(RMDIR) X(RND) X(RSET) X(RTRIM_S) X(RUN) X(SADD) X(SCREEN) \
@@ -301,7 +322,7 @@ enum {
     S_PCOPY, S_POKE, S_DEFSEG, S_OUT, S_WAIT, S_MIDSTMT, S_LSET, S_RSET, S_STOP,
     S_SYSTEM, S_CLEAR, S_SELECT, S_CASE, S_EXITPROC, S_LETFUNC, S_TRON, S_TROFF,
     S_KEY, S_ONTIMER, S_TIMERCTL, S_ONKEY, S_KEYCTL, S_RUN, S_SHELL, S_LPRINT,
-    S_FIELD, S_FNRET, S_ONPLAY, S_RESET, S_CHAIN, S_LOCK, S_ENVIRON, S_BLOAD, S_BSAVE, S_LOADIMG, S_LOADPAL, S_CLIP, S_MOUSE, S_FILL, S_VSYNC, S_PLAYCTL, S_MUSIC, S_SNDPLAY, S_SNDSTOP, S_FULLSCREEN,
+    S_FIELD, S_FNRET, S_ONPLAY, S_RESET, S_CHAIN, S_LOCK, S_ENVIRON, S_BLOAD, S_BSAVE, S_LOADIMG, S_LOADPAL, S_CLIP, S_MOUSE, S_FILL, S_VSYNC, S_PLAYCTL, S_MUSIC, S_SNDPLAY, S_SNDSTOP, S_FULLSCREEN, S_GL, S_PERLINSEED,
     S_COUNT
 };
 
@@ -315,7 +336,7 @@ enum {
     F_POS, F_RIGHT, F_RND, F_RTRIM, F_SADD, F_SCREEN, F_SEEK, F_SGN, F_SIN, F_SPACE,
     F_SQR, F_STICK, F_STR, F_STRIG, F_STRING, F_TAN, F_TIME, F_TIMER, F_UBOUND,
     F_UCASE, F_VAL, F_VARPTR, F_VARPTRS, F_VARSEG, F_MUSIC, F_SNDLOAD, F_SNDBUSY, F_SETMEM, F_DIR, F_CURDIR, F_SPC, F_TAB, F_LENVAR, F_CVSMBF,
-    F_CVDMBF, F_MKSMBF, F_MKDMBF, F_IOCTL, F_COMMAND, F_MULTIKEY
+    F_CVDMBF, F_MKSMBF, F_MKDMBF, F_IOCTL, F_COMMAND, F_MULTIKEY, F_GL, F_PERLIN
 };
 
 /* ------------------------------------------------------------------ */
@@ -450,6 +471,12 @@ void gfx_put_ex(GSurf *dst, double x, double y, Array *a, long sboff, int action
 Array *mem_resolve(int seg, int off, long *boff);
 void gfx_palette(int attr, long color, int has);
 void gfx_palette_using(Array *a, int index);
+void scr_mouse_lock(int on);    /* MOUSE LOCK / UNLOCK */
+void scr_mouse_hold(int on);    /* the program runs (1) or the IDE shows (0) */
+int sys_mouse_wheel(void);
+double noise_perlin(double x, double y, double z);
+double noise_fbm(double x, double y, double z, int octaves);
+void noise_seed(double seed);
 void gfx_pcopy(int src, int dst);
 int  gfx_peek(int seg, int off, int *ok);
 void gfx_poke(int seg, int off, int v);

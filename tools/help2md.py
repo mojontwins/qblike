@@ -238,7 +238,7 @@ def main():
     o.append('- [Keywords by task](#keywords-by-task)')
     o.append('- [Index](#index)')
     o.append('- [Language topics](#language-topics): '
-             + ', '.join(f'[{t}](#{anchor(t, "topic")})' for t in ('Data Types', 'Operators', 'Errors', 'Game Programming')))
+             + ', '.join(f'[{t}](#{anchor(t, "topic")})' for t in ('Data Types', 'Operators', 'Errors', 'Game Programming', 'OpenGL')))
     o.append('- [Keyword reference](#keyword-reference)')
     o.append('- [The editor](#the-editor): '
              + ', '.join(f'[{t}](#{anchor(t, "topic")})' for t in ('Editing Keys', 'Debugging', 'Make EXE', 'Menus', 'Using Help')))
@@ -286,7 +286,7 @@ def main():
         o.append(f'**{c}** — ' + ' · '.join(items) + '\n')
 
     o.append('## Language topics\n')
-    for t in ('Data Types', 'Operators', 'Errors', 'Game Programming'):
+    for t in ('Data Types', 'Operators', 'Errors', 'Game Programming', 'OpenGL'):
         if t in topics:
             o.append(topic_md(t, topics[t], lk))
 

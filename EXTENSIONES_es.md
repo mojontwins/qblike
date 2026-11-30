@@ -5,7 +5,7 @@ hardware de la época.
 
 Los programas que no usan las instrucciones nuevas funcionan igual que en QBasic. QBLike añade además el modo
 `SCREEN 3` (160×200, 16 colores, de PCjr/Tandy) y los colores por artefacto de la CGA compuesta en SCREEN 2. Como `MULTIKEY`, `MOUSE`, `CLIP`,
-`LOADBMP`, `LOADGIF` y `LOADPAL` son palabras reservadas en QBLike, no pueden usarse como nombres de variable.
+`LOADBMP`, `LOADGIF`, `LOADPAL`, `LOADPNG` y `PERLIN` son palabras reservadas en QBLike, no pueden usarse como nombres de variable.
 
 La única diferencia de comportamiento con QBasic es que `PUT` recorta la imagen en vez de dar
 *Illegal function call* cuando se sale de la pantalla (ver [CLIP](#clip)).
@@ -25,6 +25,8 @@ La única diferencia de comportamiento con QBasic es que `PUT` recorta la imagen
   - [LOADBMP](#loadbmp)
   - [LOADGIF](#loadgif)
   - [LOADPAL](#loadpal)
+  - [LOADPNG](#loadpng)
+  - [PERLIN](#perlin)
   - [SCREEN 3 (PCjr / Tandy 1000)](#screen-3-pcjr--tandy-1000)
   - [SCREEN FULL / SCREEN WINDOW](#screen-full--screen-window)
   - [DIR$, CURDIR$ y SETMEM (funciones de QuickBASIC)](#dir-curdir-y-setmem-funciones-de-quickbasic)
@@ -39,6 +41,7 @@ La única diferencia de comportamiento con QBasic es que `PUT` recorta la imagen
   - [AdLib / Sound Blaster FM (OUT / INP &H388)](#adlib--sound-blaster-fm-out--inp-h388)
   - [Datos de la BIOS (PEEK &H46C, &H449...)](#datos-de-la-bios-peek-h46c-h449)
   - [BLOAD / BSAVE](#bload--bsave)
+- [Gráficos 3D (OpenGL)](#gráficos-3d-opengl)
 - [Librería DirectQB](#librería-directqb)
 - [Tabla de códigos de tecla](#tabla-de-códigos-de-tecla)
 - [Ejemplo completo](#ejemplo-completo)
@@ -117,11 +120,12 @@ mira el teclado una vez por fotograma nunca pierde una pulsación rápida.
 ### MOUSE
 
 ```
-MOUSE x%, y%, botones%
+MOUSE x%, y%, botones% [, rueda%]
 MOUSE ON | OFF
+MOUSE LOCK | UNLOCK
 ```
 
-Lee el ratón y guarda el resultado en tres variables numéricas.
+Lee el ratón y guarda el resultado en tres (o cuatro) variables numéricas.
 
 - **`x%`, `y%`**: posición del puntero sobre la pantalla visible, **con la resolución del modo actual**:
 
@@ -136,8 +140,10 @@ Lee el ratón y guarda el resultado en tres variables numéricas.
 
   Valen **`-1, -1`** si el puntero está fuera de la imagen (por ejemplo, sobre las bandas negras en pantalla
   completa) o fuera de la ventana. Las coordenadas son absolutas: no se les aplica `VIEW` ni `WINDOW`.
-- **`botones%`**: bit 0 = botón izquierdo y bit 1 = botón derecho. Vale `1` con el izquierdo pulsado,
-  `2` con el derecho, `3` con los dos y `0` sin ninguno.
+- **`botones%`**: bit 0 = botón izquierdo, bit 1 = botón derecho y bit 2 = botón central. Vale `1` con
+  el izquierdo pulsado, `2` con el derecho, `3` con los dos, `4` con el central y `0` sin ninguno.
+- **`rueda%`** (opcional): clics de la rueda desde el anterior `MOUSE` que la leyó; positivo hacia
+  delante (alejándola del usuario), negativo hacia atrás.
 
 La conversión tiene en cuenta el escalado de la ventana y funciona igual con el efecto CRT activado
 o desactivado.
@@ -179,6 +185,33 @@ con el valor anterior:
 MOUSE x%, y%, b%
 IF (b% AND 1) AND NOT (antes% AND 1) THEN PRINT "clic en"; x%; y%
 antes% = b%
+```
+
+```
+MOUSE LOCK
+MOUSE UNLOCK
+```
+
+`MOUSE LOCK` **retiene el puntero** dentro de la ventana, oculto, para mirar alrededor en un juego en 3D:
+desde ese momento `x%` e `y%` reciben el **movimiento** desde el anterior `MOUSE` (positivo hacia la
+derecha y hacia abajo), en unidades del ratón (más o menos píxeles de la ventana), y el puntero nunca llega
+al borde. `MOUSE UNLOCK` lo suelta.
+
+- El puntero se suelta también mientras el programa está parado en el editor (vuelve a retenerse al
+  continuar) y cuando termina.
+- Si la ventana pierde el foco (Alt+Tab), el sistema suelta el puntero; se retiene otra vez al volver.
+- Los botones y la rueda se leen igual que sin `LOCK`.
+
+```basic
+MOUSE LOCK
+DO
+    MOUSE dx%, dy%, b%, w%
+    giro! = giro! + dx% * .2                       ' grados
+    inclin! = inclin! - dy% * .2
+    IF inclin! > 89 THEN inclin! = 89 ELSE IF inclin! < -89 THEN inclin! = -89
+    hueco% = (hueco% - w% + 90) MOD 9              ' la rueda cambia de hueco de la barra
+LOOP UNTIL INKEY$ = CHR$(27)
+MOUSE UNLOCK
 ```
 
 ---
@@ -543,6 +576,66 @@ NEXT
 
 ---
 
+### LOADPNG
+
+```
+LOADPNG archivo$, nombrearray[(índice%)] [, ancho%, alto%]
+```
+
+Carga un **PNG** de cualquier tipo (grises, con paleta, RGB, con o sin transparencia, de 1 a 16 bits) como
+píxeles de color real: 4 bytes por píxel (rojo, verde, azul y alfa), fila a fila desde arriba. En un array
+**LONG** cada elemento es un píxel, `&HAABBGGRR`, justo lo que `glTexImage2D` espera con `GL.RGBA` y
+`GL.UNSIGNED.BYTE`, así que sirve para cargar texturas sin convertirlas antes.
+
+- Sin índice, un array **dinámico** (creado con `REDIM`) se redimensiona para que quepa la imagen:
+  `nombrearray(0 TO píxeles - 1)` si es LONG. Con un índice, los píxeles se guardan desde ese elemento y
+  tienen que caber (si no, *Illegal function call*).
+- `ancho%` y `alto%` reciben el tamaño de la imagen.
+- Con arrays de otro tipo se guardan los mismos bytes en la memoria del array (un píxel son dos INTEGER).
+- Un archivo que no es PNG da *Illegal function call*; uno que no existe, *File not found*.
+- El PNG se decodifica con stb_image, de Sean Barrett (dominio público).
+
+```basic
+SCREEN 13
+glPalette332
+REDIM tex&(0)
+LOADPNG "terreno.png", tex&(), w%, h%
+glGenTextures 1, t&: glBindTexture GL.TEXTURE.2D, t&
+glTexImage2D GL.TEXTURE.2D, 0, GL.RGBA, w%, h%, 0, GL.RGBA, GL.UNSIGNED.BYTE, tex&(0)
+```
+
+---
+
+### PERLIN
+
+```
+valor! = PERLIN(x! [, y! [, z! [, octavas%]]])
+PERLIN SEED semilla&
+```
+
+Ruido de Perlin (la versión "mejorada" de Ken Perlin, 2002): un valor de aspecto aleatorio, más o menos
+entre -1 y 1, que cambia **suavemente** con `x`, `y` y `z`. Vale 0 en los números enteros y se repite cada
+256 unidades. Sin `z` (o sin `y` y `z`) es ruido en 2D (o 1D). Sirve para alturas de terreno, nubes,
+cuevas y texturas, y en C es unas 50 veces más rápido que escrito en BASIC.
+
+- **`octavas%`** (de 1 a 32) suma esa cantidad de capas, cada una con el doble de detalle y la mitad de
+  fuerza que la anterior (ruido "fractal"), y escala el resultado para que siga entre -1 y 1.
+- **`PERLIN SEED semilla&`** elige otro patrón de ruido: la misma semilla da siempre los mismos valores,
+  así que un mundo se puede volver a generar a partir de su semilla. Cada programa empieza con la semilla
+  0 (la tabla original de Ken Perlin).
+- `PERLIN` es una palabra reservada.
+
+```basic
+SCREEN 13
+PERLIN SEED 1234
+FOR x = 0 TO 319
+    h = 120 + PERLIN(x / 64, 0, 0, 4) * 50
+    LINE (x, 199)-(x, h), 6: LINE (x, h)-(x, h - 3), 2
+NEXT
+```
+
+---
+
 ### SCREEN 3 (PCjr / Tandy 1000)
 
 ```
@@ -686,6 +779,8 @@ DEF SEG
   registros `TYPE` guardado por un programa de QuickBASIC.
 - `REDIM` y `ERASE` de un array dinámico liberan su dirección; las cadenas y las variables simples no
   tienen dirección (`VARSEG`/`VARPTR` devuelven 0).
+- Los arrays de números se guardan siempre así, con los bytes de QBasic: 2 por elemento INTEGER, 4 por
+  LONG o SINGLE y 8 por DOUBLE. Un mundo de bloques `DIM mundo%(255, 127, 255)` ocupa 16 MB.
 
 ### Páginas en SCREEN 13
 
@@ -938,6 +1033,82 @@ FOR p = 0 TO 3
 NEXT
 DEF SEG
 ```
+
+---
+
+## Gráficos 3D (OpenGL)
+
+QBLike incluye un subconjunto de **OpenGL 1.2** (la tubería de funciones fijas de finales de los 90)
+que dibuja el propio QBLike, por software, sobre la página activa de `SCREEN 13`. No interviene ninguna
+tarjeta gráfica ni driver: el resultado es igual en todos los ordenadores, y en los ejecutables hechos
+con *Crear archivo EXE*. Es lo bastante rápido para un mundo de bloques como el primer Minecraft
+(`examples/VOXEL.BAS`: unos 90 fotogramas por segundo en un PC actual).
+
+```basic
+'$INCLUDE: 'GL.BI'                     ' las constantes: GL.TRIANGLES, GL.TEXTURE.2D...
+SCREEN 13, , 1, 0                      ' dibuja en la página 1 y muestra la 0
+glPalette332                           ' opcional: la mejor paleta para GL (ver más abajo)
+glMatrixMode GL.PROJECTION: gluPerspective 60, 320 / 200, .1, 100
+glMatrixMode GL.MODELVIEW
+glEnable GL.DEPTH.TEST
+DO
+    glClear GL.COLOR.BUFFER.BIT OR GL.DEPTH.BUFFER.BIT
+    glLoadIdentity: glTranslatef 0, 0, -3: glRotatef TIMER * 50, 0, 1, 0
+    glBegin GL.TRIANGLES
+    glColor3f 1, 0, 0: glVertex3f -1, -1, 0
+    glColor3f 0, 1, 0: glVertex3f 1, -1, 0
+    glColor3f 0, 0, 1: glVertex3f 0, 1, 0
+    glEnd
+    PCOPY 1, 0
+LOOP WHILE INKEY$ = ""
+```
+
+- **Nombres.** Las llamadas tienen los nombres y argumentos de C (`glVertex3f x, y, z`); las funciones
+  que devuelven un valor se usan como funciones: `n = glGenLists(1)`, `e = glGetError`. También vale
+  una llamada con todos los argumentos entre paréntesis, como en C: `glVertex3f(x, y, z)`. Los nombres
+  `gl` no son palabras reservadas: un programa con su propio SUB, FUNCTION, variable o array del mismo
+  nombre usa el suyo. Una instrucción `gl` sin argumentos al principio de una línea y seguida de `:` es
+  la instrucción, no una etiqueta: `glPushMatrix: glTranslatef ...`.
+- **Constantes.** Están en `lib/gl/GL.BI` (también en `examples`), con los valores reales de OpenGL. Los
+  nombres de QBasic no admiten `_`, así que `GL_TRIANGLES` se escribe `GL.TRIANGLES`, `GL_TEXTURE_2D`
+  `GL.TEXTURE.2D`, etc.
+- **Arrays.** Donde C recibe un puntero se pasa un elemento de un array (`v!(0)`), un campo de un array
+  de `TYPE` (`vt(0).x`, para datos intercalados con `LEN(vt(0))` como separación) o un array entero
+  (`v!()`); una variable sirve para un solo valor (`glGenTextures 1, tex&`). Los números se leen como
+  valores, sea cual sea el tipo numérico del array. Los datos de tipo `GL.UNSIGNED.BYTE` se leen como
+  los bytes del array en memoria, igual que en C: un `LONG` contiene un color o píxel RGBA,
+  `&HAABBGGRR`, y un archivo cargado con `BLOAD` se puede usar tal cual. Un número (`0`) en lugar de un
+  array es un puntero NULL. Los arrays que se dan a las llamadas `gl...Pointer` se leen al dibujar, como
+  en C, así que en ese momento tienen que seguir existiendo.
+- **Colores.** GL calcula los colores en RGB y escribe en cada píxel el color más cercano de la paleta,
+  con tramado ordenado mientras `GL.DITHER` está activado (lo está al empezar, como en OpenGL).
+  `glPalette332` (un SUB de `GL.BI`) pone la paleta de 8 rojos × 8 verdes × 4 azules, que GL usa de
+  forma exacta; con cualquier otra paleta (la de por defecto o la propia de un juego) GL usa sus colores
+  más cercanos. La transparencia lee los colores que ya hay en pantalla a través de la paleta, y la
+  pantalla no tiene canal alfa: `GL.DST.ALPHA` vale siempre 1.
+- **La pantalla.** GL dibuja en la página activa (`SCREEN 13, , página`), así que funciona con el cambio
+  de páginas y `PCOPY`, y se mezcla con el resto de instrucciones gráficas: `PRINT`, `PUT`, `LINE` antes
+  o después de GL. Al empezar, el viewport es la pantalla entera; el buffer de profundidad es de QBLike.
+  GL necesita `SCREEN 13` (en otro modo, dibujar da *Illegal function call*).
+- **Velocidad.** La geometría fija conviene ponerla en listas de visualización (`glNewList` ...
+  `glEndList`), construidas una vez y dibujadas en cada fotograma con `glCallList`: dibujar una lista no
+  pasa por el intérprete.
+
+Disponible: matrices (`glMatrixMode`, `glLoadIdentity`, `glLoadMatrix`, `glMultMatrix`, `glPushMatrix`,
+`glPopMatrix`, `glTranslate`, `glRotate`, `glScale`, `glFrustum`, `glOrtho`, `gluPerspective`, `gluLookAt`,
+`gluOrtho2D`), `glBegin`/`glEnd` con `glVertex`, `glColor`, `glTexCoord` y `glNormal` en sus formas
+habituales, `glRect`, arrays de vértices (`glVertexPointer`, `glColorPointer`, `glTexCoordPointer`,
+`glNormalPointer`, `glDrawArrays`, `glDrawElements`, `glDrawRangeElements`, `glArrayElement`), listas de
+visualización, texturas 2D (`glGenTextures`, `glBindTexture`, `glTexImage2D`, `glTexSubImage2D`,
+`glCopyTexImage2D`, `glCopyTexSubImage2D`, `glTexParameter`, `glTexEnv`, `glPixelStorei`, `glPixelMapfv`,
+`gluBuild2DMipmaps`), iluminación (`glLight`, `glMaterial`, `glLightModel`, `glColorMaterial`), niebla,
+prueba de profundidad, *alpha test*, transparencia, ocultación de caras, *scissor*, desplazamiento de
+polígonos, `glPolygonMode`, `glColorMask`, `glShadeModel`, `glReadPixels`, `glGet...`, `glIsEnabled` y
+`glGetError`. La lista completa, con las diferencias con OpenGL, está en
+[lib/gl/README_es.md](lib/gl/README_es.md).
+
+No disponible: buffers de plantilla (*stencil*) y de acumulación, niveles de *mipmap* (las texturas usan
+siempre su primer nivel), texturas 1D y 3D, selección y *feedback*.
 
 ---
 

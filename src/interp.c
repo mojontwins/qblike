@@ -1,5 +1,6 @@
 /* interp.c - executes compiled QBasic programs */
 #include "qb.h"
+#include "sgl.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -182,6 +183,7 @@ static Array *mm_find(long lin, long *boff) {
 int mem_array_byte(Array *a, long boff) {
     int es = arr_elemsize(a);
     if (es <= 0) return 0;
+    if (ARR_PACKED(a)) return boff >= 0 && boff < (long)a->count * es ? a->d[boff] : 0;
     long idx = boff / es;
     if (idx < 0 || idx >= a->count) return 0;
     return val_rawbyte(&a->v[idx], boff % es, 0, 0);
@@ -190,10 +192,17 @@ int mem_array_byte(Array *a, long boff) {
 void mem_array_setbyte(Array *a, long boff, int val) {
     int es = arr_elemsize(a);
     if (es <= 0) return;
+    if (ARR_PACKED(a)) {
+        if (boff >= 0 && boff < (long)a->count * es) a->d[boff] = (uint8_t)val;
+        return;
+    }
     long idx = boff / es;
     if (idx < 0 || idx >= a->count) return;
     val_rawbyte(&a->v[idx], boff % es, 1, val);
 }
+
+/* the packed bytes of a numeric array (NULL for other arrays) */
+uint8_t *arr_bytes(Array *a) { return ARR_PACKED(a) ? a->d : NULL; }
 
 /* PEEK/POKE on emulated array memory; return 0 if the address is not an array */
 int mem_peek(int seg, int off, int *val) {
@@ -219,9 +228,11 @@ Array *mem_resolve(int seg, int off, long *boff) {
 
 static void array_clear(Array *a) {
     if (nmm) mm_forget(a);
-    for (int i = 0; i < a->count; i++) val_free(&a->v[i]);
+    if (a->v) for (int i = 0; i < a->count; i++) val_free(&a->v[i]);
     free(a->v);
     a->v = NULL;
+    free(a->d);
+    a->d = NULL;
     a->count = 0;
     a->alive = 0;
 }
@@ -236,6 +247,22 @@ static void array_dim(Array *a, int nd, int *lb, int *ub, int preserve) {
     }
     /* QBasic: 64 KB per array. QBLike: up to 64M elements, as far as memory goes */
     if (count > 64LL * 1024 * 1024) rt_error(7);
+    if (ARR_PACKED(a)) {
+        int es = elemsize(a->t);
+        uint8_t *nb = (uint8_t *)calloc((size_t)count, (size_t)es);
+        if (!nb) rt_error(7);
+        if (preserve && a->alive && a->d) {
+            long long n = count < a->count ? count : a->count;
+            memcpy(nb, a->d, (size_t)(n * es));
+        }
+        array_clear(a);
+        a->d = nb;
+        a->count = (int)count;
+        a->nd = nd;
+        for (int i = 0; i < nd; i++) { a->lb[i] = lb[i]; a->ub[i] = ub[i]; }
+        a->alive = 1;
+        return;
+    }
     Value *nv = (Value *)calloc((size_t)count, sizeof(Value));
     if (!nv) rt_error(7);
     for (long long i = 0; i < count; i++) val_init(&nv[i], a->t, a->udt, a->fixlen);
@@ -273,7 +300,40 @@ static long long arr_offset(Array *a, const int *idx) {
     return off;
 }
 
-static Value *arr_elem(Array *a, Expr **args, int nargs) {
+/* Elements of packed (numeric) arrays are not Values. A statement that needs one as a Value (to
+   assign it, SWAP it, INPUT into it, pass it BYREF...) gets a temporary copy, written back to the
+   array when the statement ends; exec() writes back the copies of each statement it runs.
+   Copies that the statement did not change are not written back, so a SUB that changes a(i)
+   directly while a(i) is also its BYREF parameter keeps its change. */
+typedef struct LvTmp { Value v; double orig; Array *a; uint8_t *d; long i; } LvTmp;
+#define LV_CHUNK 256
+static LvTmp **lv_chunks;
+static int lv_nchunks, lv_n;
+
+static Value *lv_push(Array *a, long i) {
+    if ((lv_n / LV_CHUNK) >= lv_nchunks) {
+        lv_chunks = (LvTmp **)qb_realloc(lv_chunks, sizeof(LvTmp *) * (size_t)(lv_nchunks + 1));
+        lv_chunks[lv_nchunks++] = (LvTmp *)qb_alloc(sizeof(LvTmp) * LV_CHUNK);
+    }
+    LvTmp *t = &lv_chunks[lv_n / LV_CHUNK][lv_n % LV_CHUNK];
+    lv_n++;
+    memset(&t->v, 0, sizeof t->v);
+    t->v.t = a->t;
+    t->v.n = t->orig = arr_getn(a, i);
+    t->a = a; t->d = a->d; t->i = i;
+    return &t->v;
+}
+static void lv_flush(int mark) {
+    for (int k = mark; k < lv_n; k++) {
+        LvTmp *t = &lv_chunks[k / LV_CHUNK][k % LV_CHUNK];
+        /* the array may have been erased or redimensioned meanwhile */
+        if (t->v.n != t->orig && t->a->alive && t->a->d == t->d && t->i < t->a->count) arr_setn(t->a, t->i, t->v.n);
+    }
+    if (lv_n > mark) lv_n = mark;
+}
+
+/* linear index of an element (dimensioning the array 0..10 on first use, as QBasic) */
+static long arr_index(Array *a, Expr **args, int nargs) {
     int idx[8];
     if (nargs > 8) rt_error(9);
     for (int i = 0; i < nargs; i++) {
@@ -290,7 +350,13 @@ static Value *arr_elem(Array *a, Expr **args, int nargs) {
         a->dynamic = 0;
     }
     if (nargs != a->nd) rt_error(9);
-    return &a->v[arr_offset(a, idx)];
+    return (long)arr_offset(a, idx);
+}
+
+static Value *arr_elem(Array *a, Expr **args, int nargs) {
+    long i = arr_index(a, args, nargs);
+    if (ARR_PACKED(a)) return lv_push(a, i);
+    return &a->v[i];
 }
 
 /* ------------------------------------------------------------------ */
@@ -446,7 +512,12 @@ static void builtin_str(Expr *e, char **p, int *len);
 static double evn(Expr *e) {
     switch (e->op) {
         case E_NUM: return e->num;
-        case E_VAR: case E_ARR: case E_MEMBER: return lval(e)->n;
+        case E_ARR: {
+            Array *a = arr_slot(e->scope, e->idx);
+            long i = arr_index(a, e->args, e->nargs);
+            return ARR_PACKED(a) ? arr_getn(a, i) : a->v[i].n;
+        }
+        case E_VAR: case E_MEMBER: return lval(e)->n;
         case E_CONV: return fit_num(e->type, evn(e->a));
         case E_NEG: return fit_num(e->type, -evn(e->a));
         case E_NOT: {
@@ -877,6 +948,15 @@ static double builtin_num(Expr *e) {
             if (rs->defseg == 0 && (addr == 0x417 || addr == 0x418)) return kb_shift_state();
             return 0;
         }
+        case F_PERLIN: {
+            double x = evn(e->args[0]), y = e->nargs > 1 ? evn(e->args[1]) : 0, z = e->nargs > 2 ? evn(e->args[2]) : 0;
+            if (e->nargs > 3) {
+                int oct = argi(e, 3);
+                if (oct < 1 || oct > 32) rt_error(5);
+                return (double)(float)noise_fbm(x, y, z, oct);
+            }
+            return (double)(float)noise_perlin(x, y, z);
+        }
         case F_MULTIKEY: {
             extern int kb_scan_down(int sc);
             return kb_scan_down(argi(e, 0)) ? -1 : 0;
@@ -910,6 +990,40 @@ static double builtin_num(Expr *e) {
             return (double)(int16_t)(uint16_t)r;   /* INTEGER, as in QBasic */
         }
         case F_MUSIC: return snd_music_playing() ? -1 : 0;
+        case F_GL: {   /* software GL: numbers and array/variable references */
+            double num[12];
+            GLPtr ptr[12];
+            memset(ptr, 0, sizeof ptr);
+            for (int i = 0; i < e->nargs && i < 12; i++) {
+                Expr *x = e->args[i];
+                num[i] = 0;
+                if (e->str[i] == 'n') { num[i] = evn(x); continue; }
+                GLPtr *p = &ptr[i];
+                p->field = -1;
+                switch (x->op) {
+                    case E_ARR: {
+                        Array *a = arr_slot(x->scope, x->idx);
+                        p->a = a; p->elem = arr_index(a, x->args, x->nargs);
+                        break;
+                    }
+                    case E_MEMBER:
+                        if (x->a->op == E_ARR) {
+                            Array *a = arr_slot(x->a->scope, x->a->idx);
+                            p->a = a; p->elem = arr_index(a, x->a->args, x->a->nargs); p->field = x->sub;
+                        } else p->v = lval(x);
+                        break;
+                    case E_ARRWHOLE: {
+                        Array *a = arr_slot(x->scope, x->idx);
+                        if (!a->alive) rt_error(9);
+                        p->a = a; p->elem = 0;
+                        break;
+                    }
+                    case E_VAR: p->v = lval(x); break;
+                    default: (void)evn(x); break;   /* a number: no array (a NULL pointer in C) */
+                }
+            }
+            return sgl_call(e->idx, num, ptr);
+        }
         case F_SETMEM: {   /* far heap: 384 KB at start, between 0 and 600 KB */
             static double heap = 393216;
             heap += evn(e->args[0]);
@@ -1127,6 +1241,11 @@ static void builtin_str(Expr *e, char **p, int *len) {
             Expr *a = e->args[0];
             Value *v = lval(a);
             int k = vp_next; vp_next = (vp_next + 1) % VPN;
+            if (a->op == E_ARR && IS_NUM(v->t)) {   /* packed element: PLAY/DRAW read a copy */
+                static Value vp_copy[VPN];
+                vp_copy[k] = *v;
+                v = &vp_copy[k];
+            }
             vp_tab[k] = v;
             int t = v->t;
             char b[3];
@@ -1567,7 +1686,9 @@ static int exec_debug_hook(Frame *f, int pc) {
     if (!g_ide_active) { rs->status = RUN_ABORT; longjmp(*rs->jb, 3); }
     rs->curstmt = pc;
     rs->stopped = 1;
+    scr_mouse_hold(0);   /* a locked pointer is let go while the IDE shows */
     int act = ide_debug_break(pc);
+    scr_mouse_hold(1);
     rs->stopped = 0;
     switch (act) {
         case DBG_STEP: rs->stepmode = 1; break;
@@ -1613,7 +1734,45 @@ static void image_error(ImgSet *set, int r) {
     rt_error_msg(5, "Bad or unsupported image file");
 }
 
+/* LOADPNG file$, array[(index)] [, w, h]: RGBA bytes, 4 per pixel (a LONG is &HAABBGGRR). Without
+   an index a dynamic (or not yet dimensioned) array is redimensioned to fit the picture. */
+static void exec_loadpng(Stmt *s) {
+    char *name; int nl;
+    evs(s->e1, &name, &nl);
+    int w, h; uint8_t *px;
+    int r = img_load_png_rgba(name, nl, &w, &h, &px);
+    free(name);
+    if (r == IMG_NOTFOUND) rt_error(53);
+    if (r != IMG_OK) rt_error_msg(5, "Bad or unsupported PNG file");
+    Array *a = arr_slot(s->i2, s->i3);
+    int es = arr_elemsize(a);
+    if (es <= 0) { img_free_rgba(px); rt_error(13); }
+    long long bytes = (long long)w * h * 4;
+    long index = 0;
+    if (!s->nargs && (a->dynamic || !a->alive)) {
+        long long n = (bytes + es - 1) / es;
+        if (n > 64LL * 1024 * 1024) { img_free_rgba(px); rt_error(7); }
+        int lb[1] = { 0 }, ub[1] = { (int)n - 1 };
+        jmp_buf *save = rs->jb; jmp_buf jb; rs->jb = &jb;
+        if (setjmp(jb)) { rs->jb = save; img_free_rgba(px); longjmp(*rs->jb, 2); }
+        array_dim(a, 1, lb, ub, 0);
+        rs->jb = save;
+        a->dynamic = 1;
+    } else {
+        jmp_buf *save = rs->jb; jmp_buf jb; rs->jb = &jb;
+        if (setjmp(jb)) { rs->jb = save; img_free_rgba(px); longjmp(*rs->jb, 2); }
+        index = array_target(s, &a);
+        rs->jb = save;
+    }
+    if (bytes > ((long long)a->count - index) * es) { img_free_rgba(px); rt_error(5); }
+    if (ARR_PACKED(a)) memcpy(a->d + (size_t)index * es, px, (size_t)bytes);
+    else for (long long i = 0; i < bytes; i++) mem_array_setbyte(a, index * es + (long)i, px[i]);
+    img_free_rgba(px);
+    if (s->e2) { Value *v = lval(s->e2); v->n = fit_num(v->t, w); v = lval(s->e3); v->n = fit_num(v->t, h); }
+}
+
 static void exec_loadimg(Stmt *s) {
+    if (s->i1 & 8) { exec_loadpng(s); return; }
     char *name; int nl;
     evs(s->e1, &name, &nl);
     ImgSet set;
@@ -1634,7 +1793,7 @@ static void exec_loadimg(Stmt *s) {
         if (set.npal > a->count - index) { img_free(&set); rt_error(5); }
         for (int i = 0; i < set.npal; i++) {
             long v = 65536L * (set.pal[i][2] >> 2) + 256L * (set.pal[i][1] >> 2) + (set.pal[i][0] >> 2);
-            a->v[index + i].n = fit_num(a->t, (double)v);
+            arr_setn(a, index + i, fit_num(a->t, (double)v));
         }
         img_free(&set);
         return;
@@ -1670,10 +1829,18 @@ static void exec_loadimg(Stmt *s) {
 int g_using_file = 0;
 int g_debug_enabled = 1;
 
+static int exec_stmts(Frame *f, int pc, int lvmark);
 static int exec(Frame *f, int pc) {
+    int mark = lv_n;
+    int r = exec_stmts(f, pc, mark);
+    lv_flush(mark);
+    return r;
+}
+static int exec_stmts(Frame *f, int pc, int lvmark) {
     Program *P = rs->prog;
     Stmt *code;
     for (;;) {
+        if (lv_n > lvmark) lv_flush(lvmark);
         code = P->code;
         if (pc < 0 || pc >= P->ncode) rt_error(51);
         Stmt *s = &code[pc];
@@ -1715,6 +1882,17 @@ static int exec(Frame *f, int pc) {
                 rs->err = -1;   /* request exit to OS */
                 longjmp(*rs->jb, 1);
             case S_LET: {
+                if (s->e1->op == E_ARR) {
+                    Array *a = arr_slot(s->e1->scope, s->e1->idx);
+                    if (ARR_PACKED(a)) {
+                        long i = arr_index(a, s->e1->args, s->e1->nargs);
+                        double v = fit_num(a->t, evn(s->e2));
+                        if (!a->alive || i >= a->count) rt_error(9);   /* the right side erased it */
+                        arr_setn(a, i, v);
+                        pc++;
+                        break;
+                    }
+                }
                 Value *dst = lval(s->e1);
                 assign(dst, s->e2);
                 pc++;
@@ -1809,7 +1987,8 @@ static int exec(Frame *f, int pc) {
             }
             case S_ERASE: {
                 Array *a = arr_slot(s->i1, s->i2);
-                if (a->alive && !a->dynamic) {
+                if (a->alive && !a->dynamic && ARR_PACKED(a)) memset(a->d, 0, (size_t)a->count * (size_t)elemsize(a->t));
+                else if (a->alive && !a->dynamic) {
                     for (int i = 0; i < a->count; i++) {
                         Value *v = &a->v[i];
                         int t = v->t, u = v->r ? v->r->udt : 0, fl = v->fixlen;
@@ -2061,9 +2240,11 @@ static int exec(Frame *f, int pc) {
                 break;
             }
             case S_LOADIMG: case S_LOADPAL: exec_loadimg(s); pc++; break;
+            case S_PERLINSEED: noise_seed(qb_round_even(evn(s->e1))); pc++; break;
             case S_MOUSE: {
                 extern void sys_mouse(int *x, int *y, int *b);
                 extern int g_mouse_cursor;
+                if (s->i1 >= 3) { scr_mouse_lock(s->i1 == 3); pc++; break; }
                 if (s->i1) { g_mouse_cursor = s->i1 == 1; scr_present(1); pc++; break; }
                 int mx, my, mb;
                 sys_mouse(&mx, &my, &mb);
@@ -2071,6 +2252,7 @@ static int exec(Frame *f, int pc) {
                 v = lval(s->args[0]); v->n = fit_num(v->t, mx);
                 v = lval(s->args[1]); v->n = fit_num(v->t, my);
                 v = lval(s->args[2]); v->n = fit_num(v->t, mb);
+                if (s->nargs > 3) { v = lval(s->args[3]); v->n = fit_num(v->t, sys_mouse_wheel()); }
                 pc++;
                 break;
             }
@@ -2091,6 +2273,7 @@ static int exec(Frame *f, int pc) {
                 break;
             }
             case S_BEEP: snd_beep(); pc++; break;
+            case S_GL: (void)evn(s->e1); pc++; break;
             case S_MUSIC: {
                 if (s->i1 == 1) snd_music_stop();
                 else if (s->i1 == 2) snd_music_volume((int)qb_round_even(evn(s->e1)));
@@ -2511,6 +2694,7 @@ void rt_reset(Program *p) {
     rs->optionbase = 0;
     rnd_seed = 0x50000;
     rnd_last = 0;
+    noise_seed(0);
     if (p) {
         for (int i = 0; i < p->nprocs; i++) {
             Proc *pr = &p->procs[i];
@@ -2531,8 +2715,10 @@ int rt_run(Program *p, int startpc) {
     rs->prog = p;
     int pc = startpc;
     frame_grow_global();
+    scr_mouse_hold(1);
     for (;;) {
         int r = setjmp(jb);
+        lv_n = 0;
         if (r == 0) {
             rs->status = RUN_OK;
             rs->cur = rs->global;
@@ -2582,6 +2768,7 @@ int rt_run(Program *p, int startpc) {
         break;
     }
     unwind_to_global();
+    scr_mouse_hold(0);
     rs->jb = savejb;
     return rs->status;
 }
@@ -2602,7 +2789,9 @@ int rt_exec_immediate(Program *p, int startpc) {
     rs->jb = &jb;
     rs->prog = p;
     frame_grow_global();
+    int lvmark = lv_n;
     int r = setjmp(jb);
+    if (r) lv_n = lvmark;
     if (r == 0) {
         Frame *f = rs->cur ? rs->cur : rs->global;
         exec(f, startpc);

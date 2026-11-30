@@ -9,7 +9,7 @@ For a guided description of the extensions and the emulated hardware, see [EXTEN
 - [QBLike compared with QBasic](#qblike-compared-with-qbasic)
 - [Keywords by task](#keywords-by-task)
 - [Index](#index)
-- [Language topics](#language-topics): [Data Types](#topic-data-types), [Operators](#topic-operators), [Errors](#topic-errors), [Game Programming](#topic-game-programming)
+- [Language topics](#language-topics): [Data Types](#topic-data-types), [Operators](#topic-operators), [Errors](#topic-errors), [Game Programming](#topic-game-programming), [OpenGL](#topic-opengl)
 - [Keyword reference](#keyword-reference)
 - [The editor](#the-editor): [Editing Keys](#topic-editing-keys), [Debugging](#topic-debugging), [Make EXE](#topic-make-exe), [Menus](#topic-menus), [Using Help](#topic-using-help)
 
@@ -17,7 +17,7 @@ For a guided description of the extensions and the emulated hardware, see [EXTEN
 
 Programs written for QBasic 1.1 run unchanged. The differences are:
 
-- **Extensions** (new statements and functions): [CLIP](#kw-clip), [FILL](#kw-fill), [LOADBMP](#kw-loadbmp), [LOADGIF](#kw-loadgif), [LOADPAL](#kw-loadpal), [MOUSE](#kw-mouse), [MULTIKEY](#kw-multikey), [MUSIC](#kw-music); also [PUT](#kw-put) `MASK`, [WAIT](#kw-wait) `VSYNC`, [SOUND](#kw-sound) `file$` / `SOUND PLAY` / `SOUND STOP`, `SCREEN FULL` / `SCREEN WINDOW` and `SCREEN 3` (PCjr/Tandy), see [SCREEN](#kw-screen).
+- **Extensions** (new statements and functions): [CLIP](#kw-clip), [FILL](#kw-fill), [LOADBMP](#kw-loadbmp), [LOADGIF](#kw-loadgif), [LOADPAL](#kw-loadpal), [LOADPNG](#kw-loadpng), [MOUSE](#kw-mouse), [MULTIKEY](#kw-multikey), [MUSIC](#kw-music), [PERLIN](#kw-perlin); also [PUT](#kw-put) `MASK`, [WAIT](#kw-wait) `VSYNC`, [SOUND](#kw-sound) `file$` / `SOUND PLAY` / `SOUND STOP`, `SCREEN FULL` / `SCREEN WINDOW` and `SCREEN 3` (PCjr/Tandy), see [SCREEN](#kw-screen).
 - **Emulated hardware**: video memory ([DEF SEG](#kw-def-seg), [PEEK](#kw-peek), [POKE](#kw-poke)), VGA/CGA ports and the AdLib FM synthesizer ([INP](#kw-inp), [OUT](#kw-out)), vertical sync ([WAIT](#kw-wait)), BIOS clock and keyboard flags.
 - **No memory limits**: strings up to 1 GB, arrays up to 64 million elements with LONG subscripts, about 100000 levels of SUB/FUNCTION recursion (see [FRE](#kw-fre)).
 - **Behavior changes**: [PUT](#kw-put) clips images that go off the screen instead of failing; [LEN](#kw-len) and [INSTR](#kw-instr) return LONG.
@@ -31,11 +31,11 @@ Programs written for QBasic 1.1 run unchanged. The differences are:
 | Program flow | [IF](#kw-if) · [SELECT](#kw-select) · [FOR](#kw-for) · [DO](#kw-do) · [WHILE](#kw-while) · [GOSUB](#kw-gosub) · [GOTO](#kw-goto) · [SUB](#kw-sub) · [FUNCTION](#kw-function) · [CALL](#kw-call) · [EXIT](#kw-exit) · [END](#kw-end) · [ON ERROR](#kw-on-error) |
 | Variables | [DIM](#kw-dim) · [REDIM](#kw-redim) · [CONST](#kw-const) · [TYPE](#kw-type) · [SHARED](#kw-shared) · [STATIC](#kw-static) · [DEFINT](#kw-defint) |
 | Text screen | [PRINT](#kw-print) · [PRINT USING](#kw-print-using) · [INPUT](#kw-input) · [LINE INPUT](#kw-line-input) · [LOCATE](#kw-locate) · [COLOR](#kw-color) · [CLS](#kw-cls) |
-| Graphics | [SCREEN](#kw-screen) · [PSET](#kw-pset) · [LINE](#kw-line) · [CIRCLE](#kw-circle) · [PAINT](#kw-paint) · [DRAW](#kw-draw) · [GET](#kw-get) · [PUT](#kw-put) · [PALETTE](#kw-palette) · [VIEW](#kw-view) · [WINDOW](#kw-window) · [PCOPY](#kw-pcopy) · [POINT](#kw-point) · [LOADBMP](#kw-loadbmp) · [LOADGIF](#kw-loadgif) · [LOADPAL](#kw-loadpal) · [CLIP](#kw-clip) · [FILL](#kw-fill) |
+| Graphics | [SCREEN](#kw-screen) · [PSET](#kw-pset) · [LINE](#kw-line) · [CIRCLE](#kw-circle) · [PAINT](#kw-paint) · [DRAW](#kw-draw) · [GET](#kw-get) · [PUT](#kw-put) · [PALETTE](#kw-palette) · [VIEW](#kw-view) · [WINDOW](#kw-window) · [PCOPY](#kw-pcopy) · [POINT](#kw-point) · [LOADBMP](#kw-loadbmp) · [LOADGIF](#kw-loadgif) · [LOADPAL](#kw-loadpal) · [LOADPNG](#kw-loadpng) · [CLIP](#kw-clip) · [FILL](#kw-fill) · [OpenGL](#topic-opengl) |
 | Keyboard/mouse | [INKEY\$](#kw-inkey-s) · [MULTIKEY](#kw-multikey) · [MOUSE](#kw-mouse) · [INPUT\$](#kw-input-s) · [SLEEP](#kw-sleep) |
 | Sound | [BEEP](#kw-beep) · [SOUND](#kw-sound) · [PLAY](#kw-play) · [ON PLAY](#kw-on-play) · [MUSIC](#kw-music) |
 | Strings | [LEFT\$](#kw-left-s) · [MID\$](#kw-mid-s) · [INSTR](#kw-instr) · [LEN](#kw-len) · [STR\$](#kw-str-s) · [VAL](#kw-val) · [CHR\$](#kw-chr-s) · [ASC](#kw-asc) |
-| Math | [ABS](#kw-abs) · [INT](#kw-int) · [FIX](#kw-fix) · [SQR](#kw-sqr) · [SIN](#kw-sin) · [RND](#kw-rnd) · [RANDOMIZE](#kw-randomize) |
+| Math | [ABS](#kw-abs) · [INT](#kw-int) · [FIX](#kw-fix) · [SQR](#kw-sqr) · [SIN](#kw-sin) · [RND](#kw-rnd) · [RANDOMIZE](#kw-randomize) · [PERLIN](#kw-perlin) |
 | Files | [OPEN](#kw-open) · [CLOSE](#kw-close) · [GET](#kw-get) · [PUT](#kw-put) · [EOF](#kw-eof) · [KILL](#kw-kill) · [FILES](#kw-files) · [DIR\$](#kw-dir-s) |
 | Hardware | [DEF SEG](#kw-def-seg) · [PEEK](#kw-peek) · [POKE](#kw-poke) · [VARPTR](#kw-varptr) · [INP](#kw-inp) · [OUT](#kw-out) · [WAIT](#kw-wait) |
 
@@ -65,7 +65,7 @@ Programs written for QBasic 1.1 run unchanged. The differences are:
 
 **K** — [KEY](#kw-key) · [KILL](#kw-kill)
 
-**L** — [LBOUND](#kw-lbound) · [LCASE\$](#kw-lcase-s) · [LEFT\$](#kw-left-s) · [LEN](#kw-len) · [LET](#kw-let) · [LINE](#kw-line) · [LINE INPUT](#kw-line-input) · LIST → [KEY](#kw-key) · [LOADBMP](#kw-loadbmp) · [LOADGIF](#kw-loadgif) · [LOADPAL](#kw-loadpal) · [LOC](#kw-loc) · [LOCATE](#kw-locate) · [LOCK](#kw-lock) · [LOF](#kw-lof) · [LOG](#kw-log) · LONG → [DIM](#kw-dim) · LOOP → [DO](#kw-do) · LPOS → [LPRINT](#kw-lprint) · [LPRINT](#kw-lprint) · [LSET](#kw-lset) · [LTRIM\$](#kw-ltrim-s)
+**L** — [LBOUND](#kw-lbound) · [LCASE\$](#kw-lcase-s) · [LEFT\$](#kw-left-s) · [LEN](#kw-len) · [LET](#kw-let) · [LINE](#kw-line) · [LINE INPUT](#kw-line-input) · LIST → [KEY](#kw-key) · [LOADBMP](#kw-loadbmp) · [LOADGIF](#kw-loadgif) · [LOADPAL](#kw-loadpal) · [LOADPNG](#kw-loadpng) · [LOC](#kw-loc) · [LOCATE](#kw-locate) · [LOCK](#kw-lock) · [LOF](#kw-lof) · [LOG](#kw-log) · LONG → [DIM](#kw-dim) · LOOP → [DO](#kw-do) · LPOS → [LPRINT](#kw-lprint) · [LPRINT](#kw-lprint) · [LSET](#kw-lset) · [LTRIM\$](#kw-ltrim-s)
 
 **M** — MAKE → [Make EXE](#topic-make-exe) · [MID\$](#kw-mid-s) · MKD\$ → [MKI\$](#kw-mki-s) · [MKDIR](#kw-mkdir) · MKDMBF\$ → [CVSMBF](#kw-cvsmbf) · [MKI\$](#kw-mki-s) · MKL\$ → [MKI\$](#kw-mki-s) · MKS\$ → [MKI\$](#kw-mki-s) · MKSMBF\$ → [CVSMBF](#kw-cvsmbf) · [MOD](#kw-mod) · [MOUSE](#kw-mouse) · [MULTIKEY](#kw-multikey) · [MUSIC](#kw-music)
 
@@ -73,7 +73,7 @@ Programs written for QBasic 1.1 run unchanged. The differences are:
 
 **O** — [OCT\$](#kw-oct-s) · OFF → [ON TIMER](#kw-on-timer) · ON → [ON ERROR](#kw-on-error) · [ON ERROR](#kw-on-error) · [ON GOSUB](#kw-on-gosub) · [ON PLAY](#kw-on-play) · [ON TIMER](#kw-on-timer) · [OPEN](#kw-open) · OPTION → [OPTION BASE](#kw-option-base) · [OPTION BASE](#kw-option-base) · OR → [Operators](#topic-operators) · [OUT](#kw-out) · OUTPUT → [OPEN](#kw-open)
 
-**P** — [PAINT](#kw-paint) · [PALETTE](#kw-palette) · [PCOPY](#kw-pcopy) · [PEEK](#kw-peek) · [PEN](#kw-pen) · [PLAY](#kw-play) · [PMAP](#kw-pmap) · [POINT](#kw-point) · [POKE](#kw-poke) · [POS](#kw-pos) · PRESERVE → [REDIM](#kw-redim) · PRESET → [PSET](#kw-pset) · [PRINT](#kw-print) · [PRINT USING](#kw-print-using) · [PSET](#kw-pset) · [PUT](#kw-put)
+**P** — [PAINT](#kw-paint) · [PALETTE](#kw-palette) · [PCOPY](#kw-pcopy) · [PEEK](#kw-peek) · [PEN](#kw-pen) · [PERLIN](#kw-perlin) · [PLAY](#kw-play) · [PMAP](#kw-pmap) · [POINT](#kw-point) · [POKE](#kw-poke) · [POS](#kw-pos) · PRESERVE → [REDIM](#kw-redim) · PRESET → [PSET](#kw-pset) · [PRINT](#kw-print) · [PRINT USING](#kw-print-using) · [PSET](#kw-pset) · [PUT](#kw-put)
 
 **R** — RANDOM → [OPEN](#kw-open) · [RANDOMIZE](#kw-randomize) · [READ](#kw-read) · [REDIM](#kw-redim) · [REM](#kw-rem) · [RESET](#kw-reset) · [RESTORE](#kw-restore) · [RESUME](#kw-resume) · [RETURN](#kw-return) · [RIGHT\$](#kw-right-s) · [RMDIR](#kw-rmdir) · [RND](#kw-rnd) · RSET → [LSET](#kw-lset) · RTRIM\$ → [LTRIM\$](#kw-ltrim-s) · [RUN](#kw-run)
 
@@ -172,7 +172,7 @@ QBLike emulates the hardware tricks used by DOS games:
 * Palette ports: OUT &H3C8, index: OUT &H3C9, r: OUT &H3C9, g: OUT &H3C9, b
 * Keyboard scan codes: INP(&H60)
 * Several keys at once: MULTIKEY(scancode)
-* Mouse: MOUSE x, y, buttons
+* Mouse: MOUSE x, y, buttons [, wheel]; MOUSE LOCK for 3D games
 * Transparent sprites: PUT (x, y), sprite(0), MASK   (see PUT)
 * Clipped sprites: PUT never fails off-screen; area set with CLIP
 * Page flipping: SCREEN 7, 0, 1, 0 ... PCOPY 1, 0  (SCREEN 13: 64 pages)
@@ -180,16 +180,55 @@ QBLike emulates the hardware tricks used by DOS games:
   PUT (0, 0), buf(0), PSET   (see PUT)
 * Array addresses: VARSEG/VARPTR with PEEK, POKE, BLOAD and
   PUT (x, y), SEG s, o
-* Loading images: LOADBMP, LOADGIF and LOADPAL
+* Loading images: LOADBMP, LOADGIF, LOADPAL and LOADPNG
+* Terrain and textures: PERLIN(x, y, z [, octaves]) noise
 * Flood fill by color, any border: FILL (x, y), color
 * Background music: MUSIC "SONG.MOD", LOOP   (MOD or MIDI)
 * Sound effects: id = SOUND "BOOM.WAV": SOUND PLAY id
 * AdLib FM ports: OUT &H388, reg: OUT &H389, value   (see OUT)
 * DirectQB games: lib/directqb/DIRECTQB.BI implements the whole
   DirectQB 1.61 library in QBLike BASIC: keep '$INCLUDE: 'DIRECTQB.BI'
+* 3D graphics: a software OpenGL 1.x subset (glBegin, textures,
+  display lists, fog...) that draws on the SCREEN 13 page
 ```
 
 See also: [INP](#kw-inp), [OUT](#kw-out), [DEF SEG](#kw-def-seg), [GET](#kw-get)
+
+<a id="topic-opengl"></a>
+
+### OpenGL (software 3D graphics)
+
+QBLike extension. A subset of OpenGL 1.2, drawn by QBLike itself on the active SCREEN 13 page: no graphics card or driver is involved, and the result is the same on every computer.
+
+```
+  '$INCLUDE: 'GL.BI'              constants: GL.TRIANGLES, GL.TEXTURE.2D...
+  SCREEN 13: glPalette332         3-3-2 palette (optional, see Colors)
+  glMatrixMode GL.PROJECTION: gluPerspective 60, 320 / 200, .1, 100
+  glMatrixMode GL.MODELVIEW: glTranslatef 0, 0, -3
+  glEnable GL.DEPTH.TEST
+  glClear GL.COLOR.BUFFER.BIT OR GL.DEPTH.BUFFER.BIT
+  glBegin GL.TRIANGLES
+  glColor3f 1, 0, 0: glVertex3f -1, -1, 0
+  glColor3f 0, 1, 0: glVertex3f 1, -1, 0
+  glColor3f 0, 0, 1: glVertex3f 0, 1, 0
+  glEnd
+```
+
+The calls have the names and arguments of C. The constants are in GL.BI (lib/gl): GL\_TRIANGLES is written GL.TRIANGLES (QBasic names can't contain \_). The gl names are not reserved words: a SUB, variable or array with the same name is used instead.
+
+Arrays: where C takes a pointer, pass an array element, a(i), a field of a TYPE array, v(0).x, or a whole array, a(). Numbers are read as values (any numeric type); GL.UNSIGNED.BYTE data is read as bytes, so a LONG holds one RGBA color or pixel: &HAABBGGRR. 0 instead of an array is a NULL pointer.
+
+Colors: GL computes RGB colors and writes the nearest palette color, dithered while GL.DITHER is enabled (the default). glPalette332 (in GL.BI) sets 8 reds x 8 greens x 4 blues, the best palette for GL; with any other palette GL uses the nearest colors of that palette.
+
+Supported: matrices (glMatrixMode, glLoadMatrix, glMultMatrix, glPushMatrix, glPopMatrix, glTranslate, glRotate, glScale, glFrustum, glOrtho, gluPerspective, gluLookAt, gluOrtho2D); glBegin/glEnd with glVertex, glColor, glTexCoord, glNormal; glRect; vertex arrays (glVertexPointer, glColorPointer, glTexCoordPointer, glNormalPointer, glDrawArrays, glDrawElements, glArrayElement); display lists; 2D textures (glGenTextures, glBindTexture, glTexImage2D, glTexSubImage2D, glCopyTexImage2D, glTexParameter, glTexEnv, glPixelMapfv); lighting (glLight, glMaterial, glLightModel, glColorMaterial); glFog; depth test, alpha test, blending, culling, scissor, polygon offset, glPolygonMode, glColorMask; glReadPixels, glGet..., glGetError.
+
+Not available: stencil and accumulation buffers, mipmap levels (the first level is always used), 1D and 3D textures, selection, feedback.
+
+Speed: build fixed geometry once in display lists (glNewList ... glEndList) and draw it each frame with glCallList.
+
+Example: examples/VOXEL.BAS, a block world.
+
+See also: [SCREEN](#kw-screen), [PCOPY](#kw-pcopy), [PALETTE](#kw-palette), [Game Programming](#topic-game-programming)
 
 ## Keyword reference
 
@@ -820,7 +859,7 @@ Declares a variable or array and its type.
 - SHARED makes the variable visible in every SUB and FUNCTION.
 - As in QBasic, elements are stored with the FIRST subscript varying fastest: a(0,0), a(1,0), a(0,1)... This matters when GET, PUT, BLOAD or BSAVE use part of a multi-dimensional array, e.g. one sprite per column: GET (0, 0)-(15, 15), sprites%(0, i%)
 
-QBLike limits: up to 64 million elements per array and subscripts in the whole LONG range (QBasic: 64 KB per array, -32768 to 32767).
+QBLike limits: up to 64 million elements per array and subscripts in the whole LONG range (QBasic: 64 KB per array, -32768 to 32767). Numeric arrays take what QBasic used per element: INTEGER 2 bytes, LONG and SINGLE 4, DOUBLE 8, so DIM w%(255, 127, 255) takes 16 MB.
 
 ```
 DIM a%(100), grid(1 TO 20, 1 TO 20), title AS STRING * 20
@@ -1629,6 +1668,28 @@ PALETTE USING pal&(0)
 
 See also: [PALETTE](#kw-palette), [LOADBMP](#kw-loadbmp), [LOADGIF](#kw-loadgif)
 
+<a id="kw-loadpng"></a>
+
+### LOADPNG *(QBLike extension)*
+
+```
+LOADPNG filespec$, arrayname[(index%)] [, width%, height%]
+```
+
+Loads a PNG file (any kind: gray, palette, RGB, with or without transparency, 1 to 16 bits) as true-color pixels, 4 bytes per pixel (red, green, blue, alpha), row after row from the top. In a LONG array each element is one pixel, &HAABBGGRR: the format glTexImage2D takes with GL.RGBA, GL.UNSIGNED.BYTE.
+
+Without an index, a dynamic array (one made with REDIM) is redimensioned to fit the picture: arrayname(0 TO pixels - 1) for a LONG array. With an index, the pixels go from that element on and must fit (Illegal function call otherwise). width% and height% receive the picture size.
+
+```
+REDIM tex&(0)
+LOADPNG "terrain.png", tex&(), w%, h%
+glTexImage2D GL.TEXTURE.2D, 0, GL.RGBA, w%, h%, 0, GL.RGBA, GL.UNSIGNED.BYTE, tex&(0)
+```
+
+PNG decoding: stb\_image by Sean Barrett (public domain).
+
+See also: [LOADBMP](#kw-loadbmp), [OpenGL](#topic-opengl)
+
 <a id="kw-loc"></a>
 
 ### LOC
@@ -1804,21 +1865,34 @@ See also: [Operators](#topic-operators)
 ### MOUSE *(QBLike extension)*
 
 ```
-MOUSE x%, y%, buttons%   or   MOUSE ON | OFF
+MOUSE x%, y%, buttons% [, wheel%]
+MOUSE ON | OFF
+MOUSE LOCK | UNLOCK
 ```
 
-Reads the mouse into three numeric variables.
+Reads the mouse into numeric variables.
 
 x% and y% get the pointer position on the visible screen in the current mode's resolution (0-319 by 0-199 in SCREEN 13 and SCREEN 1, 0-639 by 0-479 in SCREEN 12; text column and row, from 0, in SCREEN 0). They are -1, -1 when the pointer is outside the picture or the window. Coordinates are absolute: VIEW and WINDOW are not applied.
 
-buttons%: bit 0 = left button, bit 1 = right button (1 left, 2 right, 3 both, 0 none).
+buttons%: bit 0 = left, bit 1 = right, bit 2 = middle button (1 left, 2 right, 3 both, 4 middle, 0 none).
+
+wheel% (optional): wheel clicks since the previous MOUSE that read it, positive away from the user.
 
 MOUSE ON / MOUSE OFF show or hide the mouse cursor (an arrow in graphics modes, an inverted block in SCREEN 0). It is hidden when a program starts; MOUSE still reads the mouse while it is hidden. The cursor is overlaid on the displayed picture only, so POINT, GET and PEEK never see it.
+
+MOUSE LOCK holds the pointer inside the window, hidden, for looking around in a 3D game: from then on x% and y% get the MOVEMENT since the previous MOUSE (right and down are positive), in mouse units (about window pixels), and the pointer never reaches the edge. MOUSE UNLOCK lets it go. The pointer is also let go while the program is stopped in the editor and when it ends.
 
 ```
 DO
     MOUSE x%, y%, b%
     IF b% AND 1 THEN PSET (x%, y%), 15
+LOOP UNTIL INKEY$ = CHR$(27)
+
+MOUSE LOCK
+DO
+    MOUSE dx%, dy%, b%, w%
+    yaw! = yaw! + dx% * .2: pitch! = pitch! - dy% * .2
+    slot% = (slot% - w% + 9) MOD 9
 LOOP UNTIL INKEY$ = CHR$(27)
 ```
 
@@ -2120,6 +2194,31 @@ ON PEN GOSUB line
 Light pen. PEN(n%) always returns 0 and the event never fires.
 
 See also: [MOUSE](#kw-mouse)
+
+<a id="kw-perlin"></a>
+
+### PERLIN *(QBLike extension)*
+
+```
+PERLIN(x! [, y! [, z! [, octaves%]]])
+PERLIN SEED seed&
+```
+
+Perlin noise: a smooth random-looking value, roughly between -1 and 1, that changes gradually with x, y and z. It is 0 at whole numbers and repeats every 256 units. Leaving out y or z gives 1D or 2D noise. Use it for terrain heights, clouds, caves, textures.
+
+With octaves% (1-32), adds that many layers, each with twice the detail and half the strength of the one before ("fractal" noise), scaled back to about -1 to 1.
+
+PERLIN SEED seed& picks another noise pattern: the same seed always gives the same values. Every program starts with seed 0 (Ken Perlin's original table).
+
+```
+PERLIN SEED 1234
+FOR x = 0 TO 319
+    h = 100 + PERLIN(x / 64, 0, 0, 4) * 60
+    LINE (x, 199)-(x, h), 2
+NEXT
+```
+
+See also: [RND](#kw-rnd), [RANDOMIZE](#kw-randomize)
 
 <a id="kw-play"></a>
 

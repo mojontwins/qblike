@@ -8,6 +8,24 @@
 #define GIF_EXTR static
 #include "doslike/libs/gif_load.h"
 
+/* PNG: stb_image (public domain / MIT, Sean Barrett), PNG only, from memory */
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#define STBI_ASSERT(x) ((void)0)
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#endif
+#include "doslike/libs/stb_image.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
 void file_native_name(const char *in, int len, char *out, int outsz, int for_read);
 
 void img_free(ImgSet *s) {
@@ -227,3 +245,18 @@ int img_load_gif(const char *name, int namelen, ImgSet *s, int palette_only) {
     if (s->n == 0) { img_free(s); return IMG_BADFORMAT; }
     return IMG_OK;
 }
+
+/* LOADPNG: any PNG (gray, palette, RGB, with or without alpha, 1 to 16 bits) as 8-bit RGBA */
+int img_load_png_rgba(const char *name, int namelen, int *w, int *h, uint8_t **rgba) {
+    long size;
+    unsigned char *d = read_file(name, namelen, &size);
+    if (!d) return IMG_NOTFOUND;
+    int n;
+    if (size < 8 || memcmp(d, "\x89PNG", 4) != 0) { free(d); return IMG_BADFORMAT; }
+    unsigned char *p = stbi_load_from_memory(d, (int)size, w, h, &n, 4);
+    free(d);
+    if (!p) return IMG_BADFORMAT;
+    *rgba = p;
+    return IMG_OK;
+}
+void img_free_rgba(uint8_t *p) { stbi_image_free(p); }

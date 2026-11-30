@@ -1,5 +1,10 @@
 /* compiler.c - parses QBasic source into statement/expression trees */
 #include "qb.h"
+#include "sgl.h"
+
+struct Expr;
+static void parse_gl_args(struct Expr *e, const char *sig, int inparens);
+static struct Expr *gl_expr(int id, const char *sig);
 #include "source.h"
 #include <stdlib.h>
 #include <string.h>
@@ -558,6 +563,7 @@ static const BI builtins[] = {
     { KW_VARPTR_S, F_VARPTRS, T_STR, 1, 1, "A" }, { KW_VARSEG, F_VARSEG, T_INT, 1, 1, "A" },
     { KW_IOCTL_S, F_IOCTL, T_STR, 1, 1, "N" },
     { KW_MULTIKEY, F_MULTIKEY, T_INT, 1, 1, "N" },
+    { KW_PERLIN, F_PERLIN, T_SNG, 1, 4, "NNNN" },
     { 0, 0, 0, 0, 0, NULL }
 };
 
@@ -896,6 +902,21 @@ static Expr *parse_lvalue_from_id(int allow_call, int *isfuncret) {
                 if (isdir && acceptop(',')) { Expr *b = parse_expr(); need_num(b); addarg(e, b); }
                 expectop(')');
             }
+            return e;
+        }
+    }
+
+    /* gl* functions (software GL): glGetError, glIsEnabled(cap), glGenLists(n)... unless the program
+       has its own variable or array with that name */
+    if (!isfuncret && allow_call && st == T_NONE) {
+        const char *sig;
+        int isf;
+        int gid = sgl_lookup(base, &sig, &isf);
+        int sc;
+        if (gid && isf && (isop('(') ? !resolve_var(name, 1, 0, &sc) : !resolve_var(name, 0, 0, &sc))) {
+            Expr *e = gl_expr(gid, sig);
+            if (*sig) { expectop('('); parse_gl_args(e, sig, 1); expectop(')'); }
+            else if (isop('(') && peekn(1)->k == TK_OP && peekn(1)->kw == ')') { adv(); adv(); }
             return e;
         }
     }
@@ -2285,6 +2306,49 @@ static int is_music_statement(void) {
     return 1;
 }
 
+/* software GL (sgl.c): gl* statements and functions. Not reserved words: a SUB, FUNCTION, variable
+   or array of the same name is used instead. Arguments follow the signature of sgl.h: numbers,
+   or arrays / variables the call reads ('p') or writes ('w'). A C-style call with all the arguments
+   in parentheses, glVertex3f(x, y, z), is accepted too. */
+static Expr *parse_gl_ptr(int write) {
+    if (cur()->k == TK_ID && peekn(1)->k == TK_OP && peekn(1)->kw == '(' && peekn(2)->k == TK_OP && peekn(2)->kw == ')')
+        return parse_array_ref_arg();
+    Expr *e = parse_expr();
+    if (write && e->op != E_VAR && e->op != E_ARR && e->op != E_MEMBER) cerr("Expected: variable or array");
+    return e;
+}
+
+static int gp_paren_has_comma(int k);
+
+static void parse_gl_args(Expr *e, const char *sig, int inparens) {
+    int paren = 0;
+    if (!inparens && *sig && sig[1] && isop('(') && gp_paren_has_comma(0)) { adv(); paren = 1; }
+    for (int i = 0; sig[i]; i++) {
+        if (i) expectop(',');
+        Expr *a;
+        if (sig[i] == 'n') { a = parse_expr(); need_num(a); }
+        else a = parse_gl_ptr(sig[i] == 'w');
+        addarg(e, a);
+    }
+    if (paren) expectop(')');
+}
+
+static Expr *gl_expr(int id, const char *sig) {
+    Expr *e = enew(E_FUNC, T_LNG);
+    e->sub = F_GL;
+    e->idx = id;
+    e->str = qb_strdup(sig);
+    e->slen = (int)strlen(sig);
+    return e;
+}
+
+static int is_gl_statement(const char *sig) {
+    Tok *n = peekn(1);
+    if (!*sig) return n->k == TK_EOL || n->k == TK_REM || (n->k == TK_OP && n->kw == ':') || (n->k == TK_KW && n->kw == KW_ELSE) ||
+                      (n->k == TK_OP && n->kw == '(' && peekn(2)->k == TK_OP && peekn(2)->kw == ')');
+    return is_music_statement();
+}
+
 /* GET/PUT image buffers (QBLike):
      PUT [surface,] [STEP](x, y), source [, verb]      GET [surface,] box, dest
    surface / source / dest:  array[(index)]  or  SEG seg, off                         */
@@ -2403,6 +2467,21 @@ static void compile_statement(void) {
             ST(si)->e1 = x; ST(si)->e2 = y;
             if (acceptop(',')) ST(si)->e3 = parse_num_expr();
             return;
+        }
+        /* gl* (software GL, QBLike extension) */
+        if (pi < 0 && !strpbrk(t->s, "%&!#$")) {
+            const char *sig;
+            int isf;
+            int gid = sgl_lookup(base, &sig, &isf);
+            if (gid && !isf && is_gl_statement(sig)) {
+                adv();
+                Expr *e = gl_expr(gid, sig);
+                if (!*sig && isop('(')) { adv(); expectop(')'); }
+                else parse_gl_args(e, sig, 0);
+                int si = emit(S_GL);
+                ST(si)->e1 = e;
+                return;
+            }
         }
         /* MUSIC file$ [, LOOP] | MUSIC STOP | MUSIC VOLUME v% | MUSIC BANK file$: QBLike extension, also
            not reserved */
@@ -2853,12 +2932,23 @@ static void compile_statement(void) {
             }
             compile_getput_file(S_PUTF);
             return;
+        case KW_PERLIN: {
+            /* PERLIN SEED n   (QBLike extension) */
+            int si = emit(S_PERLINSEED);
+            if (cur()->k == TK_ID && str_ieq(cur()->s, "SEED")) adv();
+            else cerr("Expected: SEED");
+            ST(si)->e1 = parse_num_expr();
+            return;
+        }
         case KW_MOUSE: {
             /* MOUSE x, y, buttons   (QBLike extension) */
             int si = emit(S_MOUSE);
             if (acceptkw(KW_ON)) { ST(si)->i1 = 1; return; }      /* MOUSE ON: show the cursor */
             if (acceptkw(KW_OFF)) { ST(si)->i1 = 2; return; }     /* MOUSE OFF: hide it */
-            for (int i = 0; i < 3; i++) {
+            if (acceptkw(KW_LOCK)) { ST(si)->i1 = 3; return; }    /* MOUSE LOCK: hold the pointer, read motion */
+            if (acceptkw(KW_UNLOCK)) { ST(si)->i1 = 4; return; }  /* MOUSE UNLOCK */
+            for (int i = 0; i < 4; i++) {                         /* MOUSE x, y, buttons [, wheel] */
+                if (i == 3 && at_stmt_end()) break;
                 if (i) expectop(',');
                 Expr *v = parse_lvalue();
                 need_num(v);
@@ -2876,14 +2966,14 @@ static void compile_statement(void) {
             ST(si)->e4 = parse_num_expr();
             return;
         }
-        case KW_LOADBMP: case KW_LOADGIF: case KW_LOADPAL: {
+        case KW_LOADBMP: case KW_LOADGIF: case KW_LOADPAL: case KW_LOADPNG: {
             /* LOADBMP file$, array(index)  |  LOADBMP file$, SCREEN, x, y [, PALETTE]   (also LOADGIF)
                LOADPAL file$, array(index) */
             int si = emit(kw == KW_LOADPAL ? S_LOADPAL : S_LOADIMG);
             ST(si)->e1 = parse_str_expr();
             expectop(',');
-            int flags = kw == KW_LOADGIF ? 1 : 0;
-            if (kw != KW_LOADPAL && iskw(KW_SCREEN)) {
+            int flags = kw == KW_LOADGIF ? 1 : kw == KW_LOADPNG ? 8 : 0;
+            if (kw != KW_LOADPAL && kw != KW_LOADPNG && iskw(KW_SCREEN)) {
                 adv();
                 flags |= 2;
                 expectop(',');
@@ -2898,6 +2988,11 @@ static void compile_statement(void) {
                 if (sy->t == T_STR || sy->t == T_UDT) cerr("Type mismatch");
                 ST(si)->i2 = scope; ST(si)->i3 = sy->idx;
                 if (acceptop('(')) { if (!isop(')')) { stmt_addarg(si, parse_num_expr()); while (acceptop(',')) stmt_addarg(si, parse_num_expr()); } expectop(')'); }
+                if (kw == KW_LOADPNG && acceptop(',')) {   /* LOADPNG file$, array[(index)], width, height */
+                    ST(si)->e2 = parse_lvalue(); need_num(ST(si)->e2);
+                    expectop(',');
+                    ST(si)->e3 = parse_lvalue(); need_num(ST(si)->e3);
+                }
             }
             ST(si)->i1 = flags;
             return;
@@ -3259,8 +3354,12 @@ static void compile_line(const char *text) {
         char base[48];
         int st = split_name(t->s, base, sizeof base);
         /* "name:" at the start of a line is always a label, as in QBasic, even when a SUB has the
-           same name (labels and procedures are separate namespaces) */
-        if (st == T_NONE) {
+           same name (labels and procedures are separate namespaces). Exception: the gl* statements
+           without arguments (glEnd, glPushMatrix...), so "glPushMatrix: glTranslatef ..." works */
+        const char *gsig = NULL;
+        int gisf = 0;
+        int isgl = st == T_NONE && sgl_lookup(base, &gsig, &gisf) && !gisf && !*gsig && find_proc(base) < 0;
+        if (st == T_NONE && !isgl) {
             define_label(t->s, t->col);
             adv();
             adv();
@@ -3576,8 +3675,8 @@ void free_program(Program *P) {
         if (p->sarrays) {
             for (int j = 0; j < p->nsarrays; j++) if (p->sarrays[j]) {
                 Array *a = p->sarrays[j];
-                for (int k = 0; k < a->count; k++) val_free(&a->v[k]);
-                free(a->v); free(a);
+                if (a->v) for (int k = 0; k < a->count; k++) val_free(&a->v[k]);
+                free(a->v); free(a->d); free(a);
             }
             free(p->sarrays);
         }

@@ -104,6 +104,8 @@ k = INP(&H60)                              ' last key scan code
 IF MULTIKEY(75) THEN ...                   ' NEW: key held down (several at once)
 MOUSE x, y, b                              ' NEW: mouse position and buttons
 MOUSE ON                                   ' NEW: shows the mouse cursor (MOUSE OFF hides it; hidden by default)
+MOUSE LOCK: MOUSE dx, dy, b, w             ' NEW: pointer held for 3D games: movement and wheel
+h = PERLIN(x / 64, z / 64, 0, 4)           ' NEW: Perlin noise (PERLIN SEED n), for terrain
 PUT (x, y), sprite(0), MASK                ' NEW: PUT skipping color 0
 CLIP 0, 20, 319, 199                       ' NEW: clipping area for PUT
 FILL (x, y), c                             ' NEW: fill the area of the color at (x, y)
@@ -129,6 +131,8 @@ LOADGIF "explosion.gif", anim%(0)            ' animated GIF: consecutive frames
 DIM pal&(255)
 LOADPAL "back.gif", pal&(0)                  ' palette only, PALETTE USING format
 PALETTE USING pal&(0)
+REDIM tex&(0)
+LOADPNG "terrain.png", tex&(), w, h          ' any PNG as RGBA pixels (&HAABBGGRR), e.g. for GL textures
 ```
 
 - Formats: indexed BMP with 2, 16 or 256 colors (uncompressed, RLE4 or RLE8, with or without palette)
@@ -159,6 +163,14 @@ for QuickBASIC: every DirectQB SUB and FUNCTION rewritten in QBLike BASIC. Old D
 keeping their `'$INCLUDE: 'DIRECTQB.BI'` line (copy the file next to the game). See
 [lib/directqb/README.md](lib/directqb/README.md). QuickBASIC programs made of several modules (a `.MAK`
 file) can be joined into one file with `tools/mak2bas.py`, which keeps each module's DEFtypes, DATA and TYPEs.
+
+#### 3D graphics (OpenGL)
+
+QBLike draws a subset of OpenGL 1.2 in software on the `SCREEN 13` page: `glBegin`/`glEnd`, vertex arrays,
+display lists, textures, lighting, fog, alpha test, blending and the depth buffer, with the C names and
+the constants of `lib/gl/GL.BI` (`GL.TRIANGLES`...). Colors go to the nearest palette color, dithered.
+`examples/VOXEL.BAS` is a block world in the style of the first Minecraft, `examples/GLCUBE.BAS` a spinning
+cube. See [EXTENSIONES_en.md](EXTENSIONES_en.md#3d-graphics-opengl) and [lib/gl/README.md](lib/gl/README.md).
 
 ### Making executables
 
@@ -234,9 +246,12 @@ No build system is needed: it compiles with a single compiler command.
 | `src/ide.c` | editor, menus, dialogs, debugger |
 | `src/help.c` | built-in help |
 | `src/clip.c` | system clipboard |
-| `src/image.c` | BMP and GIF loading (`LOADBMP`, `LOADGIF`, `LOADPAL`) |
+| `src/image.c` | BMP, GIF and PNG loading (`LOADBMP`, `LOADGIF`, `LOADPAL`, `LOADPNG`; PNG with stb_image, public domain, in `src/doslike/libs/`) |
+| `src/noise.c` | Perlin noise (`PERLIN`) |
 | `src/beautify.c` | code formatter (Edit > Format Code) |
+| `src/sgl.c`, `src/sgl.h` | software OpenGL 1.x subset (`gl...` statements and functions) |
 | `lib/directqb/` | DirectQB 1.61 compatibility library (`DIRECTQB.BI`), its documentation and tests |
+| `lib/gl/` | `GL.BI` (OpenGL constants) and the software GL reference |
 | `tools/mak2bas.py` | joins the modules of a QuickBASIC 4.5 multi-module program (`.MAK`) into one QBLike program: `python3 tools/mak2bas.py GAME.MAK GAMEQB.BAS` |
 | `tools/help2md.py` | rebuilds `REFERENCE.md` from the built-in help: `qblike --help-dump > help.txt` then `python3 tools/help2md.py help.txt > REFERENCE.md` |
 | `src/doslike/` | dos-like (with a few small changes, below) |
@@ -244,7 +259,7 @@ No build system is needed: it compiles with a single compiler command.
 Changes to dos-like: `setcrtmode()` to turn the CRT effect on or off at run time, Alt+Enter for
 fullscreen, mouse position also without CRT and outside the window, pointer kept inside the picture in fullscreen, on Windows preventing Alt/F10 from
 activating the window's system menu (which blocked the keyboard), handling `SIGTERM`/Ctrl+C on Linux
-(`SDL_QUIT`), a 64 MB stack for the program thread (deep SUB/FUNCTION recursion), and a timestamped OPL write queue (`dos_opl_write`) mixed with the rest of the audio, OPL output resampled from the chip rate (49716 Hz) to 44100 Hz and MIDI on the OPL tuned one octave down (both played too high), MOD music that can end instead of always looping, and without the built-in AWE32 SoundFont (1 MB that QBLike doesn't use: MIDI is played on the OPL). It is compiled with `DISABLE_SCREEN_FRAME` (no monitor frame) and `DISABLE_SYSTEM_CURSOR`
+(`SDL_QUIT`), a 64 MB stack for the program thread (deep SUB/FUNCTION recursion), and a timestamped OPL write queue (`dos_opl_write`) mixed with the rest of the audio, OPL output resampled from the chip rate (49716 Hz) to 44100 Hz and MIDI on the OPL tuned one octave down (both played too high), MOD music that can end instead of always looping, `MOUSE LOCK` (`app_pointer_capture`: SDL relative mode; on Windows the pointer is kept in the window and put back at its centre every frame) with the motion and the wheel accumulated until the program reads them, the mouse motion and wheel of the SDL backend fixed (the motion was stored in the wrong fields and the wheel divided by 120), and without the built-in AWE32 SoundFont (1 MB that QBLike doesn't use: MIDI is played on the OPL). It is compiled with `DISABLE_SCREEN_FRAME` (no monitor frame) and `DISABLE_SYSTEM_CURSOR`
 (QBLike draws its own mouse cursor, like the DOS driver: an arrow in graphics modes, an inverted block in
 text mode).
 
@@ -265,8 +280,9 @@ hundred levels of SUB/FUNCTION recursion. QBLike has none of those limits:
 
 `LEN` and `INSTR` return LONG, so they work with long strings. `FRE("")` and `FRE(-1)` return
 268435456 (256 MB) and `FRE(-2)` 67108864, so programs that check the free memory before starting
-find plenty. Each array element takes 40 bytes whatever its type, so a 10-million-element array
-needs 400 MB. When memory runs out the program gets *Out of memory* (error 7), which `ON ERROR`
+find plenty. Numeric arrays take QBasic's bytes per element (INTEGER 2, LONG and SINGLE 4, DOUBLE 8),
+so a 10-million-element INTEGER array needs 20 MB; elements of string and `TYPE` arrays take 40 bytes
+plus their contents. When memory runs out the program gets *Out of memory* (error 7), which `ON ERROR`
 can catch. Fixed-length strings (`STRING * n`) and `RANDOM` records keep QBasic's limit of
 32767 bytes, so the files stay compatible.
 
@@ -386,6 +402,8 @@ k = INP(&H60)                              ' último código de tecla
 IF MULTIKEY(75) THEN ...                   ' NUEVO: tecla pulsada (varias a la vez)
 MOUSE x, y, b                              ' NUEVO: posición del ratón y botones
 MOUSE ON                                   ' NUEVO: muestra el cursor del ratón (MOUSE OFF lo oculta; oculto por defecto)
+MOUSE LOCK: MOUSE dx, dy, b, w             ' NUEVO: puntero retenido para juegos 3D: movimiento y rueda
+h = PERLIN(x / 64, z / 64, 0, 4)           ' NUEVO: ruido de Perlin (PERLIN SEED n), para terrenos
 PUT (x, y), sprite(0), MASK                ' NUEVO: PUT saltándose el color 0
 CLIP 0, 20, 319, 199                       ' NUEVO: área de recorte para PUT
 FILL (x, y), c                             ' NUEVO: rellena la zona del color que hay en (x, y)
@@ -411,6 +429,8 @@ LOADGIF "explosion.gif", anim%(0)            ' GIF animado: fotogramas consecuti
 DIM pal&(255)
 LOADPAL "fondo.gif", pal&(0)                 ' solo la paleta, formato PALETTE USING
 PALETTE USING pal&(0)
+REDIM tex&(0)
+LOADPNG "terreno.png", tex&(), w, h          ' cualquier PNG como píxeles RGBA (&HAABBGGRR), p. ej. para texturas GL
 ```
 
 - Formatos: BMP indexado de 2, 16 o 256 colores (sin comprimir, RLE4 o RLE8, con o sin paleta) y GIF
@@ -442,6 +462,15 @@ ensamblador para juegos en QuickBASIC: todos los SUB y FUNCTION de DirectQB rees
 Los juegos de DirectQB funcionan conservando su línea `'$INCLUDE: 'DIRECTQB.BI'` (basta copiar el archivo
 junto al juego). Ver [lib/directqb/README_es.md](lib/directqb/README_es.md). Los programas de QuickBASIC hechos de varios módulos
 (un archivo `.MAK`) se pueden unir en un solo archivo con `tools/mak2bas.py`, que conserva los DEFtype, DATA y TYPE de cada módulo.
+
+#### Gráficos 3D (OpenGL)
+
+QBLike dibuja un subconjunto de OpenGL 1.2 por software sobre la página de `SCREEN 13`: `glBegin`/`glEnd`,
+arrays de vértices, listas de visualización, texturas, iluminación, niebla, *alpha test*, transparencia y
+buffer de profundidad, con los nombres de C y las constantes de `lib/gl/GL.BI` (`GL.TRIANGLES`...). Los
+colores van al color de la paleta más cercano, con tramado. `examples/VOXEL.BAS` es un mundo de bloques al
+estilo del primer Minecraft, `examples/GLCUBE.BAS` un cubo que gira. Ver
+[EXTENSIONES_es.md](EXTENSIONES_es.md#gráficos-3d-opengl) y [lib/gl/README_es.md](lib/gl/README_es.md).
 
 ### Crear ejecutables
 
@@ -519,16 +548,19 @@ No hace falta ningún sistema de construcción: se compila con una sola orden de
 | `src/ide.c` | editor, menús, diálogos, depurador |
 | `src/help.c` | ayuda integrada |
 | `src/clip.c` | portapapeles del sistema |
-| `src/image.c` | carga de BMP y GIF (`LOADBMP`, `LOADGIF`, `LOADPAL`) |
+| `src/image.c` | carga de BMP, GIF y PNG (`LOADBMP`, `LOADGIF`, `LOADPAL`, `LOADPNG`; PNG con stb_image, de dominio público, en `src/doslike/libs/`) |
+| `src/noise.c` | ruido de Perlin (`PERLIN`) |
 | `src/beautify.c` | formateador de código (Edit > Format Code) |
+| `src/sgl.c`, `src/sgl.h` | subconjunto de OpenGL 1.x por software (instrucciones y funciones `gl...`) |
 | `lib/directqb/` | librería de compatibilidad con DirectQB 1.61 (`DIRECTQB.BI`), su documentación y sus pruebas |
+| `lib/gl/` | `GL.BI` (constantes de OpenGL) y la referencia del GL por software |
 | `tools/mak2bas.py` | une los módulos de un programa multimódulo de QuickBASIC 4.5 (`.MAK`) en un solo programa de QBLike: `python3 tools/mak2bas.py JUEGO.MAK JUEGOQB.BAS` |
 | `tools/help2md.py` | regenera `REFERENCE.md` a partir de la ayuda integrada: `qblike --help-dump > help.txt` y luego `python3 tools/help2md.py help.txt > REFERENCE.md` |
 | `src/doslike/` | dos-like (con dos pequeños cambios, abajo) |
 
 Cambios en dos-like: `setcrtmode()` para activar o desactivar el efecto CRT en tiempo de ejecución,
 Alt+Intro para pantalla completa, posición del ratón también sin CRT y fuera de la ventana, puntero confinado a la imagen en pantalla completa, en Windows impedir que Alt/F10 activen el menú de sistema de la ventana
-(que bloqueaba el teclado), atender el cierre por `SIGTERM`/Ctrl+C en Linux (`SDL_QUIT`) una pila de 64 MB para el hilo del programa (recursión profunda de SUB/FUNCTION) y una cola de escrituras al OPL con marca de tiempo (`dos_opl_write`) que se mezcla con el resto del audio, la salida del OPL remuestreada de la frecuencia del chip (49716 Hz) a 44100 Hz y el MIDI por OPL bajado una octava (ambos sonaban más agudos), música MOD que puede terminar en vez de repetirse siempre, y sin el SoundFont AWE32 integrado (1 MB que QBLike no usa: el MIDI se toca con el OPL). Se compila con `DISABLE_SCREEN_FRAME`
+(que bloqueaba el teclado), atender el cierre por `SIGTERM`/Ctrl+C en Linux (`SDL_QUIT`) una pila de 64 MB para el hilo del programa (recursión profunda de SUB/FUNCTION) y una cola de escrituras al OPL con marca de tiempo (`dos_opl_write`) que se mezcla con el resto del audio, la salida del OPL remuestreada de la frecuencia del chip (49716 Hz) a 44100 Hz y el MIDI por OPL bajado una octava (ambos sonaban más agudos), música MOD que puede terminar en vez de repetirse siempre, `MOUSE LOCK` (`app_pointer_capture`: modo relativo de SDL; en Windows el puntero se mantiene en la ventana y vuelve a su centro en cada fotograma) con el movimiento y la rueda acumulados hasta que el programa los lee, el movimiento del ratón y la rueda del backend de SDL corregidos (el movimiento se guardaba en los campos equivocados y la rueda se dividía entre 120), y sin el SoundFont AWE32 integrado (1 MB que QBLike no usa: el MIDI se toca con el OPL). Se compila con `DISABLE_SCREEN_FRAME`
 (sin el marco del monitor) y `DISABLE_SYSTEM_CURSOR` (QBLike dibuja su propio cursor de ratón, como el
 controlador de DOS: flecha en modos gráficos, bloque invertido en modo texto).
 
@@ -549,8 +581,9 @@ juntas y unos cientos de niveles de recursión de SUB/FUNCTION. QBLike no tiene 
 
 `LEN` e `INSTR` devuelven LONG, así que funcionan con cadenas largas. `FRE("")` y `FRE(-1)`
 devuelven 268435456 (256 MB) y `FRE(-2)` 67108864, de modo que los programas que comprueban la memoria
-libre antes de empezar encuentran de sobra. Cada elemento de un array ocupa 40 bytes sea del tipo que sea,
-así que un array de 10 millones de elementos necesita 400 MB. Si se acaba la memoria, el programa recibe
+libre antes de empezar encuentran de sobra. Los arrays de números ocupan los bytes de QBasic por elemento
+(INTEGER 2, LONG y SINGLE 4, DOUBLE 8), así que un array INTEGER de 10 millones de elementos necesita 20 MB;
+los elementos de arrays de cadenas y de `TYPE` ocupan 40 bytes más su contenido. Si se acaba la memoria, el programa recibe
 *Out of memory* (error 7), que `ON ERROR` puede atrapar. Las cadenas de longitud fija (`STRING * n`) y los
 registros `RANDOM` mantienen el límite de 32767 bytes de QBasic, para que los archivos sigan siendo compatibles.
 

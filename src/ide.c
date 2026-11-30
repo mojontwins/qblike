@@ -275,7 +275,7 @@ static int is_func_kw(int kw) {
         case KW_POS: case KW_RIGHT_S: case KW_RND: case KW_RTRIM_S: case KW_SADD: case KW_SCREEN: case KW_SEEK: case KW_SGN:
         case KW_SIN: case KW_SPACE_S: case KW_SPC: case KW_SQR: case KW_STICK: case KW_STR_S: case KW_STRIG: case KW_STRING_S:
         case KW_TAB: case KW_TAN: case KW_UBOUND: case KW_UCASE_S: case KW_VAL: case KW_VARPTR: case KW_VARPTR_S: case KW_VARSEG:
-        case KW_IOCTL_S: case KW_ERDEV: case KW_ERDEV_S: case KW_MULTIKEY: case KW_TIMER:
+        case KW_IOCTL_S: case KW_ERDEV: case KW_ERDEV_S: case KW_MULTIKEY: case KW_PERLIN: case KW_TIMER:
             return 1;
     }
     return 0;

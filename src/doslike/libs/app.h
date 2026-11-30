@@ -56,6 +56,7 @@ int app_pointer_y( app_t* app );
 
 void app_pointer_limit( app_t* app, int x, int y, int width, int height );
 void app_pointer_limit_off( app_t* app );
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy );   /* QBLike: hold the pointer; 1 if it measured the motion itself (dx, dy) */
 
 typedef enum app_interpolation_t { APP_INTERPOLATION_NONE, APP_INTERPOLATION_LINEAR, } app_interpolation_t;
 void app_interpolation( app_t* app, app_interpolation_t interpolation );
@@ -1165,6 +1166,7 @@ int app_drawable_width( app_t* app ) { (void) app; return 0; }
 int app_drawable_height( app_t* app ) { (void) app; return 0; }
 void app_pointer_limit( app_t* app, int x, int y, int width, int height ) { }
 void app_pointer_limit_off( app_t* app ) { }
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy ) { (void) app; (void) on; *dx = *dy = 0; return 0; }
 void app_interpolation( app_t* app, app_interpolation_t interpolation ) { }
 void app_screenmode( app_t* app, app_screenmode_t screenmode ) { }
 void app_window_size( app_t* app, int width, int height ) { }
@@ -1490,6 +1492,7 @@ struct app_t
 
     BOOL clip_cursor;
     RECT clip_rect;
+    int qbl_captured;   /* QBLike: pointer held by app_pointer_capture */
 
     app_input_event_t input_events[ 1024 ];
     int input_count;
@@ -2808,6 +2811,31 @@ void app_pointer_limit_off( app_t* app )
     }
 
 
+/* QBLike: while captured, the pointer is kept inside the window (ClipCursor) and put back at its
+   centre every frame; the motion is what it moved since the previous frame. Windows lets the
+   pointer go when the window loses focus, and it is held again when it gets it back. */
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy )
+    {
+    *dx = 0; *dy = 0;
+    if( !on ) { if( app->clip_cursor ) app_pointer_limit_off( app ); app->qbl_captured = 0; return 1; }
+    if( !app->has_focus || GetForegroundWindow() != app->hwnd ) { app->qbl_captured = 0; return 1; }
+    RECT c;
+    GetClientRect( app->hwnd, &c );
+    POINT centre = { ( c.right - c.left ) / 2, ( c.bottom - c.top ) / 2 };
+    ClientToScreen( app->hwnd, &centre );
+    POINT p;
+    if( app->qbl_captured && GetCursorPos( &p ) ) { *dx = p.x - centre.x; *dy = p.y - centre.y; }
+    RECT r = c, cur;
+    ClientToScreen( app->hwnd, (POINT*)&r );
+    ClientToScreen( app->hwnd, ( (POINT*)&r ) + 1 );
+    if( !app->clip_cursor || !GetClipCursor( &cur ) || cur.left != r.left || cur.top != r.top || cur.right != r.right || cur.bottom != r.bottom )
+        app_pointer_limit( app, c.left, c.top, c.right - c.left, c.bottom - c.top );
+    if( !app->qbl_captured || *dx || *dy ) SetCursorPos( centre.x, centre.y );
+    app->qbl_captured = 1;
+    return 1;
+    }
+
+
 void app_interpolation( app_t* app, app_interpolation_t interpolation )
     {
     if( interpolation == app->interpolation ) return;
@@ -3685,9 +3713,9 @@ app_state_t app_yield( app_t* app )
             input_event.data.mouse_pos.y = e.motion.y;
             app_internal_add_input_event( app, &input_event );
 
-            input_event.type = APP_INPUT_MOUSE_DELTA;
-            input_event.data.mouse_pos.x = e.motion.xrel;
-            input_event.data.mouse_pos.y = e.motion.yrel;
+            input_event.type = APP_INPUT_MOUSE_DELTA;   /* QBLike: the delta fields are floats */
+            input_event.data.mouse_delta.x = (float) e.motion.xrel;
+            input_event.data.mouse_delta.y = (float) e.motion.yrel;
             app_internal_add_input_event( app, &input_event );
             }
         else if( e.type == SDL_MOUSEBUTTONDOWN )
@@ -3724,8 +3752,7 @@ app_state_t app_yield( app_t* app )
             }
         else if( e.type == SDL_MOUSEWHEEL )
             {
-            float const microsoft_mouse_wheel_constant = 120.0f;
-            float wheel_delta = ( (float) e.wheel.y ) / microsoft_mouse_wheel_constant;
+            float wheel_delta = (float) e.wheel.y;   /* QBLike: SDL already counts clicks (was divided by 120) */
             if( app->input_count > 0 && app->input_events[ app->input_count - 1 ].type == APP_INPUT_SCROLL_WHEEL )
                 {
                 app_input_event_t* event = &app->input_events[ app->input_count - 1 ];
@@ -3828,6 +3855,11 @@ int app_drawable_height( app_t* app ) { return app->gl.window_height; }
 
 void app_pointer_limit( app_t* app, int x, int y, int width, int height ) { /* NOT IMPLEMENTED */ }
 void app_pointer_limit_off( app_t* app ) { /* NOT IMPLEMENTED */ }
+#if defined( APP_SDL )
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy ) { (void) app; *dx = *dy = 0; if( SDL_GetRelativeMouseMode() != ( on ? SDL_TRUE : SDL_FALSE ) ) SDL_SetRelativeMouseMode( on ? SDL_TRUE : SDL_FALSE ); return 0; }   /* QBLike: motion from the events */
+#else
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy ) { (void) app; (void) on; *dx = *dy = 0; return 0; }
+#endif
 
 void app_interpolation( app_t* app, app_interpolation_t interpolation )
     {
@@ -4532,6 +4564,11 @@ int app_drawable_height( app_t* app ) { return app->gl.window_height; }
 
 void app_pointer_limit( app_t* app, int x, int y, int width, int height ) { /* NOT IMPLEMENTED */ }
 void app_pointer_limit_off( app_t* app ) { /* NOT IMPLEMENTED */ }
+#if defined( APP_SDL )
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy ) { (void) app; *dx = *dy = 0; if( SDL_GetRelativeMouseMode() != ( on ? SDL_TRUE : SDL_FALSE ) ) SDL_SetRelativeMouseMode( on ? SDL_TRUE : SDL_FALSE ); return 0; }   /* QBLike: motion from the events */
+#else
+int app_pointer_capture( app_t* app, int on, int* dx, int* dy ) { (void) app; (void) on; *dx = *dy = 0; return 0; }
+#endif
 
 void app_interpolation( app_t* app, app_interpolation_t interpolation )
     {

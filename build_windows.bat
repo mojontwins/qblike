@@ -3,7 +3,7 @@ rem ---------------------------------------------------------------
 rem  Compila QBLike para Windows. Usa UNA de estas opciones:
 rem ---------------------------------------------------------------
 rem  qblike.exe: editor + interpreter.  qbrun.exe: run-time module for File > Make EXE
-set CORE=src\lexer.c src\compiler.c src\interp.c src\util.c src\using.c src\screen.c src\sound.c src\files.c src\source.c src\image.c src\exepack.c src\doslike\dos.c
+set CORE=src\lexer.c src\compiler.c src\interp.c src\util.c src\using.c src\screen.c src\sound.c src\files.c src\source.c src\image.c src\exepack.c src\sgl.c src\noise.c src\doslike\dos.c
 set SRC=%CORE% src\ide.c src\help.c src\clip.c src\beautify.c src\main.c
 set RUN=%CORE% src\runtime.c
 

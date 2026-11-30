@@ -46,6 +46,9 @@ void setcrtmode( int enabled ); /* QBLike addition: toggle CRT emulation at run 
 double dos_clock( void );
 void dos_setfullscreen( int on );   /* QBLike: 1 fullscreen, 0 window (applied on the next frame) */
 int dos_isfullscreen( void );                            /* monotonic seconds, same clock for the timestamps */
+void dos_mouselock( int on );                   /* QBLike: MOUSE LOCK / UNLOCK (applied on the next frame) */
+void dos_mousedelta( int* dx, int* dy );       /* QBLike: motion since the previous call */
+int dos_mousewheel( void );                    /* QBLike: wheel clicks since the previous call (away from the user > 0) */
 void dos_opl_write( double time, int reg, int val ); /* reg 0x000-0x1FF, played ~80 ms after 'time' */
 void dos_opl_silence( double time );                 /* key off all channels, reset to OPL2 defaults */
 
@@ -3187,6 +3190,16 @@ static volatile int qbl_fs_state = 0;
 static int qbl_start_fullscreen = -1;   /* set by qbl_prestart: -1 default, 0 window, 1 fullscreen */
 void dos_setfullscreen( int on ) { qbl_fs_request = on ? 1 : 0; }
 int dos_isfullscreen( void ) { return qbl_fs_state; }
+/* QBLike: MOUSE LOCK (pointer held by the window, motion read as deltas) and the wheel */
+static volatile int qbl_mlock_request = -1, qbl_mlock_state = 0;
+static thread_atomic_int_t qbl_mdx, qbl_mdy, qbl_mwheel;
+void dos_mouselock( int on ) {
+    qbl_mlock_request = on ? 1 : 0;
+    thread_atomic_int_swap( &qbl_mdx, 0 ); thread_atomic_int_swap( &qbl_mdy, 0 );
+}
+/* motion and wheel clicks since the previous call (each part is cleared when read) */
+void dos_mousedelta( int* dx, int* dy ) { *dx = thread_atomic_int_swap( &qbl_mdx, 0 ); *dy = thread_atomic_int_swap( &qbl_mdy, 0 ); }
+int dos_mousewheel( void ) { return thread_atomic_int_swap( &qbl_mwheel, 0 ); }
 
 static int app_proc( app_t* app, void* user_data ) {
     struct app_context_t* app_context = (struct app_context_t*) user_data;
@@ -3374,6 +3387,10 @@ static int app_proc( app_t* app, void* user_data ) {
             }
         }
         qbl_fs_state = fullscreen ? 1 : 0;
+        int qbl_capdx = 0, qbl_capdy = 0, qbl_capown = 0;
+        if( qbl_mlock_request >= 0 ) { qbl_mlock_state = qbl_mlock_request; qbl_mlock_request = -1; if( !qbl_mlock_state ) app_pointer_capture( app, 0, &qbl_capdx, &qbl_capdy ); }
+        if( qbl_mlock_state ) qbl_capown = app_pointer_capture( app, 1, &qbl_capdx, &qbl_capdy );   /* every frame: follows resizes and focus */
+        float wheel = 0;
         app_input_t input = app_input( app );
         for( int i = 0; i < input.count; ++i ) {
             app_input_event_t* event = &input.events[ i ];
@@ -3419,10 +3436,22 @@ static int app_proc( app_t* app, void* user_data ) {
             } else if( event->type  == APP_INPUT_MOUSE_DELTA ) {
                 relx += event->data.mouse_delta.x;
                 rely += event->data.mouse_delta.y;
+            } else if( event->type  == APP_INPUT_SCROLL_WHEEL ) {
+                wheel += event->data.wheel_delta;
             }
         }
         internals->input.mouse_relx = (int)relx;
         internals->input.mouse_rely = (int)rely;
+        {   /* QBLike: accumulated until the program reads them; fractions carried over */
+            static float fx = 0, fy = 0, fw = 0;
+            if( qbl_capown ) { relx = (float) qbl_capdx; rely = (float) qbl_capdy; }   /* Windows: measured by the capture */
+            fx += relx; fy += rely; fw += wheel;
+            int ix = (int)fx, iy = (int)fy, iw = (int)fw;
+            fx -= ix; fy -= iy; fw -= iw;
+            if( ix ) thread_atomic_int_add( &qbl_mdx, ix );
+            if( iy ) thread_atomic_int_add( &qbl_mdy, iy );
+            if( iw ) thread_atomic_int_add( &qbl_mwheel, iw );
+        }
 
         // Check if the close button on the window was clicked (or Alt+F4 was pressed)
         if( app_state == APP_STATE_EXIT_REQUESTED ) {

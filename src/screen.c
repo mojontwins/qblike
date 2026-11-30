@@ -351,8 +351,12 @@ void scr_init(void) {
     memset(&S, 0, sizeof S);
     setup_mode(0, 80, 25);
 }
+void sgl_reset(void);
+
 void scr_reset(void) {
+    sgl_reset();   /* software GL: forget textures, display lists and state */
     g_mouse_cursor = 0;
+    scr_mouse_lock(0);
     opl_ports_reset();
     /* QBasic keeps the output screen between runs but resets mode to text */
     if (S.mode != 0 || S.cols != 80 || S.rows != 25) setup_mode(0, 80, 25);
@@ -1847,7 +1851,7 @@ void gfx_palette_using(Array *a, int index) {
     if (!a->alive) rt_error(5);
     int n = S.colors == 256 ? 256 : 16;
     for (int i = 0; i < n && index + i < a->count; i++) {
-        long c = (long)a->v[index + i].n;
+        long c = IS_NUM(a->t) ? (long)arr_getn(a, index + i) : 0;
         if (c >= 0) gfx_palette(i, c, 1);
     }
 }
@@ -2143,13 +2147,8 @@ void gfx_bload(const char *name, int namelen, int has, long off, int save, long 
 
 /* raw bytes of a numeric array: element by element, so SINGLE/DOUBLE are rebuilt whole */
 static void arr_set_raw(Array *a, long idx, const unsigned char *b) {
-    Value *v = &a->v[idx];
-    switch (a->t) {
-        case T_INT: { int16_t x; memcpy(&x, b, 2); v->n = x; break; }
-        case T_LNG: { int32_t x; memcpy(&x, b, 4); v->n = x; break; }
-        case T_SNG: { float x; memcpy(&x, b, 4); v->n = x; break; }
-        case T_DBL: { double x; memcpy(&x, b, 8); v->n = x; break; }
-    }
+    int es = elem_size(a);
+    memcpy(a->d + idx * es, b, (size_t)es);
 }
 
 void gfx_bload_array(const char *name, int namelen, Array *a, int index, int save, long len) {
@@ -2391,7 +2390,16 @@ void gfx_clip_reset(void) { if (S.mode != 0) { S.clx1 = 0; S.cly1 = 0; S.clx2 = 
 
 /* MOUSE x, y, buttons: position in the current mode's resolution (cells in SCREEN 0),
    -1,-1 when the pointer is outside the picture or the window; bit 0 left, bit 1 right */
+static int mouse_locked;   /* MOUSE LOCK: the program wants the pointer held */
+static int mouse_held;     /* the program is running (not stopped in the IDE) */
+static void mouse_apply(void) { dos_mouselock(mouse_locked && mouse_held); }
+void scr_mouse_lock(int on) { if (on != mouse_locked) { mouse_locked = on; mouse_apply(); } }
+void scr_mouse_hold(int on) { if (on != mouse_held) { mouse_held = on; mouse_apply(); } }
+int sys_mouse_wheel(void) { return dos_mousewheel(); }
+
 void sys_mouse(int *x, int *y, int *b) {
+    *b = (keystate(KEY_LBUTTON) ? 1 : 0) | (keystate(KEY_RBUTTON) ? 2 : 0) | (keystate(KEY_MBUTTON) ? 4 : 0);
+    if (mouse_locked) { dos_mousedelta(x, y); return; }   /* motion since the previous MOUSE */
     *x = mousex();
     *y = mousey();
     if (*x < 0 || *y < 0) { *x = -1; *y = -1; }
@@ -2400,5 +2408,14 @@ void sys_mouse(int *x, int *y, int *b) {
         int maxx = S.mode == 0 ? S.cols - 1 : S.w - 1, maxy = S.mode == 0 ? S.rows - 1 : S.h - 1;
         if (*x > maxx || *y > maxy) { *x = -1; *y = -1; }
     }
-    *b = (keystate(KEY_LBUTTON) ? 1 : 0) | (keystate(KEY_RBUTTON) ? 2 : 0);
 }
+
+/* software GL (sgl.c): the active page when the screen has 256 colors, else NULL */
+uint8_t *gfx_gl_target(int *w, int *h, uint8_t (**rgb)[3]) {
+    if (S.colors != 256 || S.mode == 0) return NULL;
+    ensure_page(S.apage);
+    *w = S.w; *h = S.h; *rgb = S.rgb;
+    return S.pix[S.apage];
+}
+
+uint8_t (*gfx_palette_rgb(void))[3] { return S.rgb; }

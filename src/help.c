@@ -1,5 +1,6 @@
 /* help.c - built-in help text. Links are written as <<Topic>> and shown as ◄Topic►. */
 #include "qb.h"
+#include "sgl.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -54,7 +55,7 @@ static const HelpEnt H[] = {
 { "DEF FN", "DEF FNname[(parameterlist)] = expression\n\nDEF FNname[(parameterlist)]\n    [statementblock]\n    FNname = expression\nEND DEF", "Defines a function inside the module, in the older style. The name\nmust begin with FN. Module variables are visible inside DEF FN\n(unlike SUB/FUNCTION, where they need SHARED). FUNCTION procedures\nare preferred.\n\n  DEF FNarea (r) = 3.14159 * r ^ 2\n  PRINT FNarea(10)", "FUNCTION" },
 { "DEF SEG", "DEF SEG [=address]", "Sets the segment used by PEEK, POKE, BLOAD and BSAVE.\nEmulated segments:\n  &HA000  SCREEN 13: 1 byte per pixel, offset = y*320+x, on the active\n          page (SCREEN ,, page)\n          SCREEN 7, 8, 9, 12: EGA/VGA bit planes, offset = y*(width\\8)+x\\8;\n          OUT &H3C4, 2: OUT &H3C5, mask selects the planes written,\n          OUT &H3CE, 4: OUT &H3CF, plane selects the plane read\n  &HB800  SCREEN 0: character/attribute pairs; SCREEN 1, 2: CGA memory\n  0       BIOS: PEEK(&H417) keyboard flags, PEEK(&H46C) timer ticks,\n          PEEK(&H449) video mode (&H13 in SCREEN 13, 3 in SCREEN 0),\n          PEEK(&H44A) text columns, PEEK(&H462) visual page,\n          PEEK(&H484) text rows - 1\n  VARSEG of a numeric array: the bytes of the array (see <<VARPTR>>)", "PEEK POKE BLOAD VARPTR" },
 { "DEFINT", "DEFINT letterrange [,letterrange]...\nDEFLNG / DEFSNG / DEFDBL / DEFSTR", "Sets the default data type for variables whose names begin with the\nspecified letters. Example: DEFINT A-Z", "DIM" },
-{ "DIM", "DIM [SHARED] variable[(subscripts)] [AS type] [,variable[(subscripts)] [AS type]]...\n\nsubscripts: [lower% TO] upper% [,[lower% TO] upper%]...\ntype: INTEGER, LONG, SINGLE, DOUBLE, STRING, STRING * n, or a TYPE name", "Declares a variable or array and its type.\n\n- Arrays with constant bounds are static: they are created when the\n  program starts. Arrays with variable bounds (or created with REDIM)\n  are dynamic: ERASE frees them and REDIM resizes\n  them.\n- Without DIM, an array used with subscripts is created with bounds\n  0 TO 10 (or 1 TO 10 with OPTION BASE 1).\n- SHARED makes the variable visible in every SUB and FUNCTION.\n- As in QBasic, elements are stored with the FIRST subscript varying\n  fastest: a(0,0), a(1,0), a(0,1)... This matters when GET, PUT,\n  BLOAD or BSAVE use part of a multi-dimensional array, e.g. one\n  sprite per column: GET (0, 0)-(15, 15), sprites%(0, i%)\n\nQBLike limits: up to 64 million elements per array and subscripts in\nthe whole LONG range (QBasic: 64 KB per array, -32768 to 32767).\n\n  DIM a%(100), grid(1 TO 20, 1 TO 20), title AS STRING * 20\n  DIM SHARED score&, player AS PlayerType", "REDIM ERASE TYPE SHARED OPTION BASE" },
+{ "DIM", "DIM [SHARED] variable[(subscripts)] [AS type] [,variable[(subscripts)] [AS type]]...\n\nsubscripts: [lower% TO] upper% [,[lower% TO] upper%]...\ntype: INTEGER, LONG, SINGLE, DOUBLE, STRING, STRING * n, or a TYPE name", "Declares a variable or array and its type.\n\n- Arrays with constant bounds are static: they are created when the\n  program starts. Arrays with variable bounds (or created with REDIM)\n  are dynamic: ERASE frees them and REDIM resizes\n  them.\n- Without DIM, an array used with subscripts is created with bounds\n  0 TO 10 (or 1 TO 10 with OPTION BASE 1).\n- SHARED makes the variable visible in every SUB and FUNCTION.\n- As in QBasic, elements are stored with the FIRST subscript varying\n  fastest: a(0,0), a(1,0), a(0,1)... This matters when GET, PUT,\n  BLOAD or BSAVE use part of a multi-dimensional array, e.g. one\n  sprite per column: GET (0, 0)-(15, 15), sprites%(0, i%)\n\nQBLike limits: up to 64 million elements per array and subscripts in\nthe whole LONG range (QBasic: 64 KB per array, -32768 to 32767).\nNumeric arrays take what QBasic used per element: INTEGER 2 bytes, LONG\nand SINGLE 4, DOUBLE 8, so DIM w%(255, 127, 255) takes 16 MB.\n\n  DIM a%(100), grid(1 TO 20, 1 TO 20), title AS STRING * 20\n  DIM SHARED score&, player AS PlayerType", "REDIM ERASE TYPE SHARED OPTION BASE" },
 { "DIR$", "DIR$[(filespec$[, attributes%])]", "QuickBASIC PDS function, available in QBLike. With filespec$ (wildcards\n* and ? allowed, with a path or not) returns the first matching file\nname; without arguments, the next one; \"\" when there are no more.\nattributes% &H10 also lists directories. \".\" and \"..\" are never listed.\n\n  f$ = DIR$(\"*.BAS\")\n  DO WHILE LEN(f$): PRINT f$: f$ = DIR$: LOOP\n\nDIR$ is not a reserved word: a program with its own DIR$ variable or\narray keeps using it.", "CURDIR$ FILES KILL" },
 { "DO", "DO [{WHILE | UNTIL} condition]\n    [statementblock]\nLOOP\n\nDO\n    [statementblock]\nLOOP [{WHILE | UNTIL} condition]", "Repeats a block of statements while a condition is true or until it\nbecomes true. EXIT DO leaves the loop.", "WHILE FOR EXIT" },
 { "DRAW", "DRAW commandstring$", "Draws an object.\n\n U/D/L/R [n]  up/down/left/right    E/F/G/H [n]  diagonals\n M [+|-]x,y   move to / by          B  prefix: move without drawing\n N  prefix: return after drawing    A n  angle (0-3)   TA n  turn angle\n C n  color   S n  scale (default 4) P paint,border\n X + VARPTR$(a$)  runs a$   any n can be \"=\" + VARPTR$(var%)", "LINE PSET VARPTR$" },
@@ -98,6 +99,8 @@ static const HelpEnt H[] = {
   "QBLike extension. Like LOADBMP but for GIF files.\n\nAnimated GIFs: every frame is composed on the GIF's logical screen and\nstored in the array one after another, each frame taking\n  (4 + bytes of pixels + elementsize - 1) \\ elementsize  elements.\nIn SCREEN 13 with an INTEGER array: (4 + w * h + 1) \\ 2 per frame.\nThe SCREEN form draws the first frame.", "LOADBMP LOADPAL PUT" },
 { "LOADPAL", "LOADPAL filespec$, arrayname&[(index%)]",
   "QBLike extension. Loads only the palette of a BMP or GIF file into a LONG\narray, one element per color, in PALETTE USING format\n(65536 * blue + 256 * green + red, each 0-63).\n\n  DIM pal&(255)\n  LOADPAL \"fondo.gif\", pal&(0)\n  PALETTE USING pal&(0)", "PALETTE LOADBMP LOADGIF" },
+{ "LOADPNG", "LOADPNG filespec$, arrayname[(index%)] [, width%, height%]",
+  "QBLike extension. Loads a PNG file (any kind: gray, palette, RGB, with or\nwithout transparency, 1 to 16 bits) as true-color pixels, 4 bytes per\npixel (red, green, blue, alpha), row after row from the top. In a LONG\narray each element is one pixel, &HAABBGGRR: the format glTexImage2D\ntakes with GL.RGBA, GL.UNSIGNED.BYTE.\n\nWithout an index, a dynamic array (one made with REDIM) is redimensioned\nto fit the picture: arrayname(0 TO pixels - 1) for a LONG array. With an\nindex, the pixels go from that element on and must fit (Illegal function\ncall otherwise). width% and height% receive the picture size.\n\n  REDIM tex&(0)\n  LOADPNG \"terrain.png\", tex&(), w%, h%\n  glTexImage2D GL.TEXTURE.2D, 0, GL.RGBA, w%, h%, 0, GL.RGBA, GL.UNSIGNED.BYTE, tex&(0)\n\nPNG decoding: stb_image by Sean Barrett (public domain).", "LOADBMP OpenGL" },
 { "LOC", "LOC(filenumber%)", "Returns the current position within a file: for RANDOM files the\nnumber of the last record read or written, for BINARY files the last\nbyte position, and for sequential files the position divided by 128.", "SEEK EOF" },
 { "LOCATE", "LOCATE [row%] [,[column%] [,[cursor%] [,start% [,stop%]]]]", "Moves the text cursor and sets its shape.\n  row%, column%   new position (1-based); omitted values stay the same\n  cursor%         1 shows the cursor, 0 hides it\n  start%, stop%   first and last scan line of the cursor shape\n\n  LOCATE 12, 30: PRINT \"GAME OVER\"\n  LOCATE , , 0                   ' hide the cursor", "CSRLIN POS" },
 { "LOCK", "LOCK [#]filenumber% [, {record& | [start&] TO end&}]\nUNLOCK [#]filenumber% [, {record& | [start&] TO end&}]", "Lock part of a file against other programs on a network. Accepted; they\nhave no effect.", "OPEN" },
@@ -110,7 +113,7 @@ static const HelpEnt H[] = {
 { "MKI$", "MKI$(integer%)  MKL$(long&)  MKS$(single!)  MKD$(double#)", "Convert numbers to strings holding their binary representation:\nMKI$ 2 bytes, MKL$ 4, MKS$ 4, MKD$ 8. Used to store numbers in FIELD\nbuffers; CVI, CVL, CVS and CVD convert them back.", "CVI" },
 { "MKDIR", "MKDIR pathspec$", "Creates a directory.", "CHDIR RMDIR" },
 { "MOD", "numeric-expression1 MOD numeric-expression2", "Remainder of an integer division. The operands are rounded to integers\nfirst; the result has the sign of the first one.\n\n  PRINT 17 MOD 5, -7 MOD 3     ' 2  -1", "Operators" },
-{ "MOUSE", "MOUSE x%, y%, buttons%   or   MOUSE ON | OFF", "QBLike extension. Reads the mouse into three numeric variables.\n\nx% and y% get the pointer position on the visible screen in the current\nmode's resolution (0-319 by 0-199 in SCREEN 13 and SCREEN 1, 0-639 by\n0-479 in SCREEN 12; text column and row, from 0, in SCREEN 0). They are\n-1, -1 when the pointer is outside the picture or the window. Coordinates\nare absolute: VIEW and WINDOW are not applied.\n\nbuttons%: bit 0 = left button, bit 1 = right button\n(1 left, 2 right, 3 both, 0 none).\n\nMOUSE ON / MOUSE OFF show or hide the mouse cursor (an arrow in graphics\nmodes, an inverted block in SCREEN 0). It is hidden when a program\nstarts; MOUSE still reads the mouse while it is hidden. The cursor is overlaid on the displayed picture only, so POINT,\nGET and PEEK never see it.\n\n  DO\n      MOUSE x%, y%, b%\n      IF b% AND 1 THEN PSET (x%, y%), 15\n  LOOP UNTIL INKEY$ = CHR$(27)", "MULTIKEY INKEY$" },
+{ "MOUSE", "MOUSE x%, y%, buttons% [, wheel%]\nMOUSE ON | OFF\nMOUSE LOCK | UNLOCK", "QBLike extension. Reads the mouse into numeric variables.\n\nx% and y% get the pointer position on the visible screen in the current\nmode's resolution (0-319 by 0-199 in SCREEN 13 and SCREEN 1, 0-639 by\n0-479 in SCREEN 12; text column and row, from 0, in SCREEN 0). They are\n-1, -1 when the pointer is outside the picture or the window. Coordinates\nare absolute: VIEW and WINDOW are not applied.\n\nbuttons%: bit 0 = left, bit 1 = right, bit 2 = middle button\n(1 left, 2 right, 3 both, 4 middle, 0 none).\n\nwheel% (optional): wheel clicks since the previous MOUSE that read it,\npositive away from the user.\n\nMOUSE ON / MOUSE OFF show or hide the mouse cursor (an arrow in graphics\nmodes, an inverted block in SCREEN 0). It is hidden when a program\nstarts; MOUSE still reads the mouse while it is hidden. The cursor is overlaid on the displayed picture only, so POINT,\nGET and PEEK never see it.\n\nMOUSE LOCK holds the pointer inside the window, hidden, for looking\naround in a 3D game: from then on x% and y% get the MOVEMENT since the\nprevious MOUSE (right and down are positive), in mouse units (about\nwindow pixels), and the pointer never reaches the edge. MOUSE UNLOCK\nlets it go. The pointer is also let go while the program is stopped in\nthe editor and when it ends.\n\n  DO\n      MOUSE x%, y%, b%\n      IF b% AND 1 THEN PSET (x%, y%), 15\n  LOOP UNTIL INKEY$ = CHR$(27)\n\n  MOUSE LOCK\n  DO\n      MOUSE dx%, dy%, b%, w%\n      yaw! = yaw! + dx% * .2: pitch! = pitch! - dy% * .2\n      slot% = (slot% - w% + 9) MOD 9\n  LOOP UNTIL INKEY$ = CHR$(27)", "MULTIKEY INKEY$" },
 { "MULTIKEY", "MULTIKEY(scancode%)", "QBLike extension. Returns -1 while the key with the given scan code is\nheld down, 0 otherwise. Several keys can be checked at once, ideal for\ngames. A key reads as held for at least 40 ms, so a quick tap is never\nmissed by a program that checks once per frame.\n\nCommon scan codes: Esc 1, Enter 28, Space 57, Ctrl 29, Alt 56,\nLeft Shift 42, Up 72, Down 80, Left 75, Right 77, A 30, D 32, S 31, W 17.", "INKEY$ INP" },
 { "MUSIC", "MUSIC filespec$[, LOOP]\nMUSIC STOP\nMUSIC VOLUME volume%\nMUSIC BANK bankfile$\nMUSIC", "QBLike extension. Plays background music while the program goes on.\n\n  MUSIC file$        plays a MOD (ProTracker) or MID (MIDI, on the FM\n                     synthesizer) file; with LOOP it starts again at the\n                     end. A new MUSIC replaces the current music.\n  MUSIC STOP         stops it.\n  MUSIC VOLUME v%    0-255 (255 at start), also while playing.\n  MUSIC BANK file$   instruments for the MID music started after it:\n                     a SoundFont (.SF2, sample synthesizer, like an\n                     AWE32 or a General MIDI module) or an FM bank\n                     (.OP2, DMX/Doom format). MUSIC BANK \"\" goes back\n                     to the built-in FM instruments.\n  MUSIC              as a function: -1 while music plays, 0 if not.\n\nMID files play on 36 FM voices (two OPL3 chips; the second one is only\nemulated while it has notes).\n\n  MUSIC \"TITLE.MOD\", LOOP\n  ...\n  MUSIC \"GAMEOVER.MID\"\n  DO: LOOP WHILE MUSIC\n\nMUSIC is not a reserved word: programs with their own variable or\nSUB called MUSIC keep working.", "SOUND PLAY" },
 { "NAME", "NAME oldspec$ AS newspec$", "Renames a file or moves it to another directory on the same drive.\n\n  NAME \"OLD.TXT\" AS \"NEW.TXT\"", "KILL" },
@@ -146,6 +149,8 @@ static const HelpEnt H[] = {
 { "RETURN", "RETURN [line]", "Returns from a GOSUB subroutine (or event handler such as ON TIMER)\nto the statement after the GOSUB, or to another label with\nRETURN line.", "GOSUB" },
 { "RIGHT$", "RIGHT$(stringexpression$,n%)", "See LEFT$.", "LEFT$" },
 { "RMDIR", "RMDIR pathspec$", "Removes an empty directory.", "MKDIR" },
+{ "PERLIN", "PERLIN(x! [, y! [, z! [, octaves%]]])\nPERLIN SEED seed&",
+  "QBLike extension. Perlin noise: a smooth random-looking value, roughly\nbetween -1 and 1, that changes gradually with x, y and z. It is 0 at\nwhole numbers and repeats every 256 units. Leaving out y or z gives 1D or\n2D noise. Use it for terrain heights, clouds, caves, textures.\n\nWith octaves% (1-32), adds that many layers, each with twice the\ndetail and half the strength of the one before (\"fractal\" noise),\nscaled back to about -1 to 1.\n\nPERLIN SEED seed& picks another noise pattern: the same seed always\ngives the same values. Every program starts with seed 0 (Ken Perlin's\noriginal table).\n\n  PERLIN SEED 1234\n  FOR x = 0 TO 319\n      h = 100 + PERLIN(x / 64, 0, 0, 4) * 60\n      LINE (x, 199)-(x, h), 2\n  NEXT", "RND RANDOMIZE" },
 { "RND", "RND[(n#)]", "Returns a single-precision random number between 0 and 1.\nThe sequence is the same as in QBasic for the same seed.", "RANDOMIZE" },
 { "RUN", "RUN [line]", "Restarts the current program from the beginning: variables are\ncleared and files closed. RUN with a line number or file name is not\nsupported (Advanced feature unavailable).", "END" },
 { "SCREEN", "SCREEN mode% [,[colorswitch%] [,[activepage%] [,visualpage%]]]\nSCREEN FULL | WINDOW\n\nSCREEN(row%, column% [,colorflag%])   (function)",
@@ -220,11 +225,12 @@ static const char *extra_topics[][2] = {
       "  Text screen:    <<PRINT>> <<PRINT USING>> <<INPUT>> <<LINE INPUT>> <<LOCATE>> <<COLOR>> <<CLS>>\n"
       "  Graphics:       <<SCREEN>> <<PSET>> <<LINE>> <<CIRCLE>> <<PAINT>> <<DRAW>> <<GET>> <<PUT>>\n"
       "                  <<PALETTE>> <<VIEW>> <<WINDOW>> <<PCOPY>> <<POINT>>\n"
-      "                  <<LOADBMP>> <<LOADGIF>> <<LOADPAL>> <<CLIP>> <<FILL>>\n"
+      "                  <<LOADBMP>> <<LOADGIF>> <<LOADPAL>> <<LOADPNG>> <<CLIP>> <<FILL>>\n"
+      "  3D graphics:    <<OpenGL>>\n"
       "  Keyboard/mouse: <<INKEY$>> <<MULTIKEY>> <<MOUSE>> <<INPUT$>> <<SLEEP>>\n"
       "  Sound:          <<BEEP>> <<SOUND>> <<PLAY>> <<ON PLAY>> <<MUSIC>>\n"
       "  Strings:        <<LEFT$>> <<MID$>> <<INSTR>> <<LEN>> <<STR$>> <<VAL>> <<CHR$>> <<ASC>>\n"
-      "  Math:           <<ABS>> <<INT>> <<FIX>> <<SQR>> <<SIN>> <<RND>> <<RANDOMIZE>>\n"
+      "  Math:           <<ABS>> <<INT>> <<FIX>> <<SQR>> <<SIN>> <<RND>> <<RANDOMIZE>> <<PERLIN>>\n"
       "  Files:          <<OPEN>> <<CLOSE>> <<GET>> <<PUT>> <<EOF>> <<KILL>> <<FILES>> <<DIR$>>\n"
       "  Hardware:       <<DEF SEG>> <<PEEK>> <<POKE>> <<VARPTR>> <<INP>> <<OUT>> <<WAIT>>\n" },
     { "Using Help",
@@ -314,7 +320,7 @@ static const char *extra_topics[][2] = {
       "  * Palette ports: OUT &H3C8, index: OUT &H3C9, r: OUT &H3C9, g: OUT &H3C9, b\n"
       "  * Keyboard scan codes: INP(&H60)\n"
       "  * Several keys at once: <<MULTIKEY>>(scancode)\n"
-      "  * Mouse: <<MOUSE>> x, y, buttons\n"
+      "  * Mouse: <<MOUSE>> x, y, buttons [, wheel]; MOUSE LOCK for 3D games\n"
       "  * Transparent sprites: PUT (x, y), sprite(0), MASK   (see <<PUT>>)\n"
       "  * Clipped sprites: PUT never fails off-screen; area set with <<CLIP>>\n"
       "  * Page flipping: SCREEN 7, 0, 1, 0 ... <<PCOPY>> 1, 0  (SCREEN 13: 64 pages)\n"
@@ -322,14 +328,63 @@ static const char *extra_topics[][2] = {
       "    PUT (0, 0), buf(0), PSET   (see <<PUT>>)\n"
       "  * Array addresses: <<VARSEG>>/<<VARPTR>> with PEEK, POKE, BLOAD and\n"
       "    PUT (x, y), SEG s, o\n"
-      "  * Loading images: <<LOADBMP>>, <<LOADGIF>> and <<LOADPAL>>\n"
+      "  * Loading images: <<LOADBMP>>, <<LOADGIF>>, <<LOADPAL>> and <<LOADPNG>>\n"
+      "  * Terrain and textures: <<PERLIN>>(x, y, z [, octaves]) noise\n"
       "  * Flood fill by color, any border: <<FILL>> (x, y), color\n"
       "  * Background music: <<MUSIC>> \"SONG.MOD\", LOOP   (MOD or MIDI)\n"
       "  * Sound effects: id = <<SOUND>> \"BOOM.WAV\": SOUND PLAY id\n"
       "  * AdLib FM ports: OUT &H388, reg: OUT &H389, value   (see <<OUT>>)\n"
       "  * DirectQB games: lib/directqb/DIRECTQB.BI implements the whole\n"
-      "    DirectQB 1.61 library in QBLike BASIC: keep '$INCLUDE: 'DIRECTQB.BI'\n\n"
+      "    DirectQB 1.61 library in QBLike BASIC: keep '$INCLUDE: 'DIRECTQB.BI'\n"
+      "  * 3D graphics: a software <<OpenGL>> 1.x subset (glBegin, textures,\n"
+      "    display lists, fog...) that draws on the SCREEN 13 page\n\n"
       "  See also: <<INP>> <<OUT>> <<DEF SEG>> <<GET>>\n" },
+    { "OpenGL",
+      "  OpenGL (software 3D graphics)\n\n"
+      "  QBLike extension. A subset of OpenGL 1.2, drawn by QBLike itself on the\n"
+      "  active SCREEN 13 page: no graphics card or driver is involved, and the\n"
+      "  result is the same on every computer.\n\n"
+      "    '$INCLUDE: 'GL.BI'              constants: GL.TRIANGLES, GL.TEXTURE.2D...\n"
+      "    SCREEN 13: glPalette332         3-3-2 palette (optional, see Colors)\n"
+      "    glMatrixMode GL.PROJECTION: gluPerspective 60, 320 / 200, .1, 100\n"
+      "    glMatrixMode GL.MODELVIEW: glTranslatef 0, 0, -3\n"
+      "    glEnable GL.DEPTH.TEST\n"
+      "    glClear GL.COLOR.BUFFER.BIT OR GL.DEPTH.BUFFER.BIT\n"
+      "    glBegin GL.TRIANGLES\n"
+      "    glColor3f 1, 0, 0: glVertex3f -1, -1, 0\n"
+      "    glColor3f 0, 1, 0: glVertex3f 1, -1, 0\n"
+      "    glColor3f 0, 0, 1: glVertex3f 0, 1, 0\n"
+      "    glEnd\n\n"
+      "  The calls have the names and arguments of C. The constants are in GL.BI\n"
+      "  (lib/gl): GL_TRIANGLES is written GL.TRIANGLES (QBasic names can't\n"
+      "  contain _). The gl names are not reserved words: a SUB, variable or\n"
+      "  array with the same name is used instead.\n\n"
+      "  Arrays: where C takes a pointer, pass an array element, a(i), a field\n"
+      "  of a TYPE array, v(0).x, or a whole array, a(). Numbers are read as\n"
+      "  values (any numeric type); GL.UNSIGNED.BYTE data is read as bytes, so\n"
+      "  a LONG holds one RGBA color or pixel: &HAABBGGRR. 0 instead of an\n"
+      "  array is a NULL pointer.\n\n"
+      "  Colors: GL computes RGB colors and writes the nearest palette color,\n"
+      "  dithered while GL.DITHER is enabled (the default). glPalette332 (in\n"
+      "  GL.BI) sets 8 reds x 8 greens x 4 blues, the best palette for GL; with\n"
+      "  any other palette GL uses the nearest colors of that palette.\n\n"
+      "  Supported: matrices (glMatrixMode, glLoadMatrix, glMultMatrix,\n"
+      "  glPushMatrix, glPopMatrix, glTranslate, glRotate, glScale, glFrustum,\n"
+      "  glOrtho, gluPerspective, gluLookAt, gluOrtho2D); glBegin/glEnd with\n"
+      "  glVertex, glColor, glTexCoord, glNormal; glRect; vertex arrays\n"
+      "  (glVertexPointer, glColorPointer, glTexCoordPointer, glNormalPointer,\n"
+      "  glDrawArrays, glDrawElements, glArrayElement); display lists; 2D\n"
+      "  textures (glGenTextures, glBindTexture, glTexImage2D, glTexSubImage2D,\n"
+      "  glCopyTexImage2D, glTexParameter, glTexEnv, glPixelMapfv); lighting\n"
+      "  (glLight, glMaterial, glLightModel, glColorMaterial); glFog; depth\n"
+      "  test, alpha test, blending, culling, scissor, polygon offset,\n"
+      "  glPolygonMode, glColorMask; glReadPixels, glGet..., glGetError.\n\n"
+      "  Not available: stencil and accumulation buffers, mipmap levels (the\n"
+      "  first level is always used), 1D and 3D textures, selection, feedback.\n\n"
+      "  Speed: build fixed geometry once in display lists (glNewList ...\n"
+      "  glEndList) and draw it each frame with glCallList.\n\n"
+      "  Example: examples/VOXEL.BAS, a block world.\n\n"
+      "  See also: <<SCREEN>> <<PCOPY>> <<PALETTE>> <<Game Programming>>\n" },
     { "Make EXE",
       "  Making Executables\n\n"
       "  File > Make EXE File creates a stand-alone program: a copy of the\n"
@@ -430,6 +485,10 @@ const char *help_lookup(const char *topic) {
         return last;
     }
     const HelpEnt *e = find_ent(topic);
+    /* gl* functions and GL.* constants: the OpenGL topic */
+    if (!e && (topic[0] == 'g' || topic[0] == 'G') && (topic[1] == 'l' || topic[1] == 'L') &&
+        (topic[2] == '.' || sgl_lookup(topic, NULL, NULL)))
+        return help_lookup("OpenGL");
     if (!e) {
         for (int i = 0; aliases[i][0]; i++) if (str_ieq(aliases[i][0], topic)) { e = find_ent(aliases[i][1]); if (!e) return help_lookup(aliases[i][1]); break; }
     }

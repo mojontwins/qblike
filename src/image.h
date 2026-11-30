@@ -17,5 +17,7 @@ typedef struct ImgSet {
 int  img_load_bmp(const char *name, int namelen, ImgSet *s, int palette_only);
 int  img_load_gif(const char *name, int namelen, ImgSet *s, int palette_only);
 void img_free(ImgSet *s);
+int  img_load_png_rgba(const char *name, int namelen, int *w, int *h, uint8_t **rgba);
+void img_free_rgba(uint8_t *p);
 
 #endif
