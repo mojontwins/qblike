@@ -131,6 +131,7 @@ void stopmusic( void );
 int musicplaying( void );
 void musicvolume( int volume );
 struct music_t* qbl_loadmid_opl( char const* filename );   /* QBLike */
+struct music_t* qbl_loadogg( char const* filename );       /* QBLike */
 int qbl_soundbank_ok( int soundbank );                       /* QBLike: installed and usable */
 
 enum soundmode_t {
@@ -247,6 +248,31 @@ int mouserely( void );
 #pragma warning( disable: 4242 )
 #pragma warning( disable: 4244 )
 #include "libs/jar_mod.h"
+#pragma warning( pop )
+
+/* QBLike: Ogg Vorbis music (MUSIC "file.OGG"), decoded while it plays */
+#define STB_VORBIS_NO_PUSHDATA_API
+#define STB_VORBIS_NO_STDIO
+#pragma warning( push )
+#pragma warning( disable: 4100 )
+#pragma warning( disable: 4244 )
+#pragma warning( disable: 4245 )
+#pragma warning( disable: 4456 )
+#pragma warning( disable: 4457 )
+#pragma warning( disable: 4701 )
+#pragma push_macro( "L" )
+#pragma push_macro( "C" )
+#pragma push_macro( "R" )
+#undef L
+#undef C
+#undef R
+#include "libs/stb_vorbis.h"
+#undef L
+#undef C
+#undef R
+#pragma pop_macro( "R" )
+#pragma pop_macro( "C" )
+#pragma pop_macro( "L" )
 #pragma warning( pop )
 
 #ifdef _WIN32
@@ -1869,6 +1895,7 @@ enum music_format_t {
     MUSIC_FORMAT_MUS,
     MUSIC_FORMAT_MOD,
     MUSIC_FORMAT_OPB,
+    MUSIC_FORMAT_OGG,   /* QBLike */
 };
 
 
@@ -1978,6 +2005,107 @@ struct music_t* loadmod( char const* filename ) {
     }   
     modctx->modfile = (muchar*)file;
     modctx->modfilesize = (int) sz;
+    return music;
+}
+
+
+/* QBLike: Ogg Vorbis music. One block holds it all: the music_t header, this
+   context, the decoder's working memory (so stb_vorbis allocates nothing, and
+   the block is freed in one go like the other formats) and the file itself. */
+#define QBL_OGG_WORK ( 512 * 1024 )
+
+struct qbl_ogg_t {
+    stb_vorbis* vorbis;
+    int channels;
+    int rate;
+    double pos;                 /* position between buf[0] and buf[1], in source frames */
+    short buf[ 2 ][ 2 ];        /* the two source frames around pos (left, right) */
+    short dec[ 4096 * 2 ];      /* frames decoded and not used yet */
+    int dec_count, dec_next;
+    int ended;
+};
+
+
+static int qbl_ogg_frame( struct qbl_ogg_t* ogg, short* lr ) {
+    if( ogg->dec_next >= ogg->dec_count ) {
+        if( ogg->ended ) return 0;
+        int n = stb_vorbis_get_samples_short_interleaved( ogg->vorbis, 2, ogg->dec, 4096 * 2 );
+        if( n <= 0 ) { ogg->ended = 1; return 0; }
+        ogg->dec_count = n;
+        ogg->dec_next = 0;
+    }
+    lr[ 0 ] = ogg->dec[ ogg->dec_next * 2 + 0 ];
+    lr[ 1 ] = ogg->dec[ ogg->dec_next * 2 + 1 ];
+    ogg->dec_next++;
+    return 1;
+}
+
+
+static void qbl_ogg_restart( struct qbl_ogg_t* ogg ) {
+    stb_vorbis_seek_start( ogg->vorbis );
+    ogg->dec_count = ogg->dec_next = 0;
+    ogg->ended = 0;
+    ogg->pos = 0.0;
+    if( !qbl_ogg_frame( ogg, ogg->buf[ 0 ] ) ) ogg->buf[ 0 ][ 0 ] = ogg->buf[ 0 ][ 1 ] = 0;
+    if( !qbl_ogg_frame( ogg, ogg->buf[ 1 ] ) ) ogg->buf[ 1 ][ 0 ] = ogg->buf[ 1 ][ 1 ] = 0;
+}
+
+
+/* count stereo frames at 44100 Hz into out, resampled (linearly) from the file's rate. Returns
+   0 when the music ended (the rest of out is silence). */
+static int qbl_ogg_fill( struct qbl_ogg_t* ogg, short* out, int count, int loop ) {
+    double step = ogg->rate / 44100.0;
+    for( int i = 0; i < count; ++i ) {
+        while( ogg->pos >= 1.0 ) {
+            ogg->buf[ 0 ][ 0 ] = ogg->buf[ 1 ][ 0 ];
+            ogg->buf[ 0 ][ 1 ] = ogg->buf[ 1 ][ 1 ];
+            if( !qbl_ogg_frame( ogg, ogg->buf[ 1 ] ) ) {
+                if( !loop ) {
+                    memset( out + i * 2, 0, ( count - i ) * 2 * sizeof( short ) );
+                    return 0;
+                }
+                qbl_ogg_restart( ogg );
+                continue;
+            }
+            ogg->pos -= 1.0;
+        }
+        double f = ogg->pos;
+        out[ i * 2 + 0 ] = (short)( ogg->buf[ 0 ][ 0 ] + ( ogg->buf[ 1 ][ 0 ] - ogg->buf[ 0 ][ 0 ] ) * f );
+        out[ i * 2 + 1 ] = (short)( ogg->buf[ 0 ][ 1 ] + ( ogg->buf[ 1 ][ 1 ] - ogg->buf[ 0 ][ 1 ] ) * f );
+        ogg->pos += step;
+    }
+    return 1;
+}
+
+
+struct music_t* qbl_loadogg( char const* filename ) {
+    FILE* fp = fopen( filename, "rb" );
+    if( !fp ) return NULL;
+    fseek( fp, 0, SEEK_END );
+    size_t sz = ftell( fp );
+    fseek( fp, 0, SEEK_SET );
+    size_t head = sizeof( struct music_t ) + sizeof( struct qbl_ogg_t );
+    head = ( head + 15 ) & ~(size_t)15;
+    uint8_t* data = (uint8_t*) malloc( head + QBL_OGG_WORK + sz );
+    if( !data ) { fclose( fp ); return NULL; }
+    uint8_t* file = data + head + QBL_OGG_WORK;
+    if( fread( file, 1, sz, fp ) != sz ) { fclose( fp ); free( data ); return NULL; }
+    fclose( fp );
+    struct music_t* music = (struct music_t*)data;
+    music->format = MUSIC_FORMAT_OGG;
+    struct qbl_ogg_t* ogg = (struct qbl_ogg_t*)( music + 1 );
+    memset( ogg, 0, sizeof( *ogg ) );
+    stb_vorbis_alloc alloc;
+    alloc.alloc_buffer = (char*)( data + head );
+    alloc.alloc_buffer_length_in_bytes = QBL_OGG_WORK;
+    int error = 0;
+    ogg->vorbis = stb_vorbis_open_memory( file, (int)sz, &error, &alloc );
+    if( !ogg->vorbis ) { free( data ); return NULL; }
+    stb_vorbis_info info = stb_vorbis_get_info( ogg->vorbis );
+    ogg->channels = info.channels;
+    ogg->rate = (int)info.sample_rate;
+    if( ogg->rate < 1000 || ogg->rate > 192000 ) { free( data ); return NULL; }
+    qbl_ogg_restart( ogg );
     return music;
 }
 
@@ -2880,7 +3008,14 @@ static void app_sound_callback( APP_S16* sample_pairs, int sample_pairs_count, v
     
     thread_mutex_lock( &context->mutex );
     
-    if( !context->music_done && context->current_music && context->current_music->format == MUSIC_FORMAT_MOD ) {
+    if( !context->music_done && context->current_music && context->current_music->format == MUSIC_FORMAT_OGG ) {
+        /* QBLike: Ogg Vorbis music */
+        struct qbl_ogg_t* ogg = (struct qbl_ogg_t*)( context->current_music + 1 );
+        if( !qbl_ogg_fill( ogg, modbuffer, sample_pairs_count, context->loop_music ) ) context->music_done = true;
+        for( int i = 0; i < sample_pairs_count * 2; ++i ) {
+            mixbuffer[ i ] = ( modbuffer[ i ] / 32768.0f ) * ( context->music_volume / 255.0f );
+        }
+    } else if( !context->music_done && context->current_music && context->current_music->format == MUSIC_FORMAT_MOD ) {
         memset( modbuffer, 0, sample_pairs_count * 2 * sizeof( short ) );
         jar_mod_context_t* modctx = (jar_mod_context_t*)( context->current_music + 1 );        
         jar_mod_fillbuffer( modctx, modbuffer, sample_pairs_count, NULL );
@@ -3689,6 +3824,8 @@ static int app_proc( app_t* app, void* user_data ) {
                 jar_mod_context_t* modctx = (jar_mod_context_t*)( current_music + 1 );        
                 jar_mod_seek_start( modctx );
                 modctx->loopcount = 0;
+            } else if( current_music->format == MUSIC_FORMAT_OGG ) {
+                qbl_ogg_restart( (struct qbl_ogg_t*)( current_music + 1 ) );
             } else if( current_music->format == MUSIC_FORMAT_OPB ) {
                 struct opb_t* opb = (struct opb_t*)( current_music + 1 );        
                 opb->position = 0;

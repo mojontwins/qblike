@@ -360,9 +360,10 @@ playing% = MUSIC
 
 Plays background music while the program goes on.
 
-- `MUSIC file$` plays a **MOD** (ProTracker, 4 channels) or **MID** (General MIDI, played on the emulated
-  OPL FM synthesizer, the sound of a Sound Blaster) file. The format is detected from the contents, not
-  the extension. With `LOOP` the music starts again when it ends; without it, it plays once.
+- `MUSIC file$` plays a **MOD** (ProTracker, 4 channels), **MID** (General MIDI, played on the emulated
+  OPL FM synthesizer, the sound of a Sound Blaster) or **OGG** (Ogg Vorbis, recorded music, decoded bit by
+  bit while it plays, so a long piece takes only the memory of its file) file. The format is detected from
+  the contents, not the extension. With `LOOP` the music starts again when it ends; without it, it plays once.
 - A new `MUSIC` replaces the music that is playing. `MUSIC STOP` stops it.
 - `MUSIC VOLUME v%` sets the volume, 0-255 (255 at program start). It can be changed while playing,
   for fades.

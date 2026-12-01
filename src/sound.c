@@ -415,8 +415,9 @@ void snd_music_play(const char *name, int nl, int loop) {
     fclose(f);
     struct music_t *m = NULL;
     if (n == 4 && !memcmp(h, "MThd", 4)) m = qbl_loadmid_opl(path);
+    else if (n == 4 && !memcmp(h, "OggS", 4)) m = qbl_loadogg(path);
     else m = loadmod(path);
-    if (!m) rt_error_msg(5, "Bad or unsupported music file (MOD or MID)");
+    if (!m) rt_error_msg(5, "Bad or unsupported music file (MOD, MID or OGG)");
     stopmusic();
     defer_free(cur_music);
     cur_music = m;

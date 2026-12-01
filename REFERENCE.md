@@ -1929,8 +1929,9 @@ MUSIC
 Plays background music while the program goes on.
 
 ```
-MUSIC file$        plays a MOD (ProTracker) or MID (MIDI, on the FM
-                   synthesizer) file; with LOOP it starts again at the
+MUSIC file$        plays a MOD (ProTracker), MID (MIDI, on the FM
+                   synthesizer) or OGG (Ogg Vorbis, decoded as it
+                   plays) file; with LOOP it starts again at the
                    end. A new MUSIC replaces the current music.
 MUSIC STOP         stops it.
 MUSIC VOLUME v%    0-255 (255 at start), also while playing.

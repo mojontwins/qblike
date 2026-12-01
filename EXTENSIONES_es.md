@@ -363,9 +363,10 @@ sonando% = MUSIC
 
 Toca música de fondo mientras el programa sigue.
 
-- `MUSIC archivo$` toca un archivo **MOD** (ProTracker, 4 canales) o **MID** (General MIDI, tocado con el
-  sintetizador FM OPL emulado, el sonido de una Sound Blaster). El formato se detecta por el contenido, no
-  por la extensión. Con `LOOP` la música vuelve a empezar al terminar; sin él, suena una vez.
+- `MUSIC archivo$` toca un archivo **MOD** (ProTracker, 4 canales), **MID** (General MIDI, tocado con el
+  sintetizador FM OPL emulado, el sonido de una Sound Blaster) u **OGG** (Ogg Vorbis, música grabada,
+  descodificada poco a poco mientras suena, así que una pieza larga solo ocupa la memoria de su archivo).
+  El formato se detecta por el contenido, no por la extensión. Con `LOOP` la música vuelve a empezar al terminar; sin él, suena una vez.
 - Un `MUSIC` nuevo sustituye a la música que esté sonando. `MUSIC STOP` la detiene.
 - `MUSIC VOLUME v%` fija el volumen, 0-255 (255 al empezar el programa). Se puede cambiar mientras suena,
   para hacer fundidos.
